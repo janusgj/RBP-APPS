@@ -1,0 +1,6 @@
+[
+  {"type": "text", "message": "Welcome to Our Store!", "bg": "#1a237e", "fg": "white"},
+  {"type": "text", "message": "Today's Specials\n50% off selected items", "bg": "#b71c1c", "fg": "white"},
+  {"type": "text", "message": "Open 9 AM – 9 PM\nMonday to Saturday", "bg": "#1b5e20", "fg": "white"},
+  {"type": "text", "message": "Follow us on social media\n@ourstore", "bg": "#4a148c", "fg": "white"}
+]
