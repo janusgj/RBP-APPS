@@ -1,0 +1,10 @@
+[
+  {"sku": "001", "name": "Apple",           "price": 0.30, "unit": "ea"},
+  {"sku": "002", "name": "Banana",          "price": 0.20, "unit": "ea"},
+  {"sku": "003", "name": "Milk 1L",         "price": 1.20, "unit": "ea"},
+  {"sku": "004", "name": "Bread Loaf",      "price": 2.50, "unit": "ea"},
+  {"sku": "005", "name": "Cheddar Cheese",  "price": 3.80, "unit": "ea"},
+  {"sku": "006", "name": "Orange Juice 1L", "price": 2.00, "unit": "ea"},
+  {"sku": "007", "name": "Eggs (12)",       "price": 2.80, "unit": "ea"},
+  {"sku": "008", "name": "Butter 250g",     "price": 1.90, "unit": "ea"}
+]

@@ -1,0 +1,5 @@
+# Real-hardware dependencies (only needed on actual Raspberry Pi)
+# adafruit-circuitpython-dht>=3.7.0
+# RPi.GPIO>=0.7.1
+
+# No additional packages are required for --simulate mode.
