@@ -14927,7 +14927,7 @@ class JAIE_Master_System:
                 field_px_width = max(68, min(180, (field_width * 8) + 16))
                 field_container.grid(row=0, column=idx, padx=5, pady=5, sticky=('nw' if compact_layout else 'nsew'))
                 if compact_layout:
-                    field_container.configure(width=field_px_width)
+                    field_container.configure(width=field_px_width, height=50)
                     field_container.pack_propagate(False)
                 label_text = {
                     "parent_table": "Type",
