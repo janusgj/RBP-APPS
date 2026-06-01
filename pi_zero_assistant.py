@@ -2856,12 +2856,10 @@ class JAIE_Master_System:
             ("Places", ["pla"]),
             ("Things", ["ite"]),
             ("Combo Boxes (qualifiers)", ["qualifiers"]),
-            ("Password Vault", ["password_vault"]),
             ("Install FeatherPad + Browser (Optional)", ["__install_optional_apps__"]),
             ("Format Backup drive", ["__format_backup_drive__"]),
             ("Recover Data From Backup", ["__recover_data_backup__"]),
             ("Prepare Backup Drive.", ["__prepare_backup_drive__"]),
-            ("CREATE SD Disk (Pi-5Clone > Zero2)", ["__create_sd_disk__"]),
             ("MOVE DB", ["__move_db__"]),
         ]
 
@@ -2890,17 +2888,9 @@ class JAIE_Master_System:
                 chooser.destroy()
                 self.prepare_backup_drive_task()
                 return
-            if preferred_tables == ["__create_sd_disk__"]:
-                chooser.destroy()
-                self.create_ship_sd_task("CREATE SD Disk (Pi-5Clone > Zero2)", build_profile="zero2")
-                return
             if preferred_tables == ["__move_db__"]:
                 chooser.destroy()
                 self.create_move_db_task("MOVE DB")
-                return
-            if preferred_tables == ["password_vault"]:
-                chooser.destroy()
-                self.show_password_vault()
                 return
             chooser.destroy()
             # Build/refresh the RM UI first so table mappings are available.
