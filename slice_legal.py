@@ -10,16 +10,19 @@ _VAL_FONT = ("Helvetica", 10)
 _BTN      = dict(fg="white", relief="flat", font=("Helvetica", 9, "bold"),
                  padx=10, pady=4, cursor="hand2", activeforeground="white")
 
+_DETAIL_VIEWS = ("PARTIES", "EVENTS", "DOCUMENTS", "TIME", "NOTES")
+
 
 class LegalSlice:
     """
     Vertical-market slice: legal matter / case management.
 
-    Tables in zero_pi_assistant.db:
-      q_case_types  — type_id, type_name
-      q_case_status — status_id, status_name
-      leg_matters   — matter_id, owner_user_id, type_id, peo_id,
-                      matter_number, status_id, court_date, notes, created_at
+    Core tables:
+      q_case_types    q_case_status   leg_matters
+    Sub-tables per matter:
+      q_party_roles   q_event_types   q_doc_types
+      leg_matter_parties  leg_events  leg_documents
+      leg_time            leg_notes
     """
 
     # --------------------------------------------------------- nav hook
@@ -27,7 +30,7 @@ class LegalSlice:
     def get_command_center_slice_buttons(self):
         return [("MATTERS", self.show_legal_matters_screen, "#1a5276")]
 
-    # ------------------------------------------------------------------ schema
+    # ================================================================== schema
 
     def _leg_ensure_schema(self):
         conn = self._db()
@@ -35,80 +38,204 @@ class LegalSlice:
         cur.executescript("""
             CREATE TABLE IF NOT EXISTS q_case_types (
                 type_id   INTEGER PRIMARY KEY AUTOINCREMENT,
-                type_name TEXT    NOT NULL UNIQUE
+                type_name TEXT NOT NULL UNIQUE
             );
             CREATE TABLE IF NOT EXISTS q_case_status (
                 status_id   INTEGER PRIMARY KEY AUTOINCREMENT,
-                status_name TEXT    NOT NULL UNIQUE
+                status_name TEXT NOT NULL UNIQUE
             );
             CREATE TABLE IF NOT EXISTS leg_matters (
                 matter_id     INTEGER PRIMARY KEY AUTOINCREMENT,
-                owner_user_id TEXT    NOT NULL,
+                owner_user_id TEXT NOT NULL,
                 type_id       INTEGER,
                 peo_id        INTEGER,
-                matter_number TEXT    NOT NULL DEFAULT '',
+                matter_number TEXT NOT NULL DEFAULT '',
                 status_id     INTEGER,
-                court_date    TEXT    NOT NULL DEFAULT '',
-                notes         TEXT    NOT NULL DEFAULT '',
-                created_at    TEXT    NOT NULL,
+                court_date    TEXT NOT NULL DEFAULT '',
+                notes         TEXT NOT NULL DEFAULT '',
+                created_at    TEXT NOT NULL,
                 FOREIGN KEY (type_id)   REFERENCES q_case_types(type_id),
                 FOREIGN KEY (status_id) REFERENCES q_case_status(status_id),
                 FOREIGN KEY (peo_id)    REFERENCES peo(peo_id)
             );
+            CREATE TABLE IF NOT EXISTS q_party_roles (
+                role_id   INTEGER PRIMARY KEY AUTOINCREMENT,
+                role_name TEXT NOT NULL UNIQUE
+            );
+            CREATE TABLE IF NOT EXISTS q_event_types (
+                event_type_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                type_name     TEXT NOT NULL UNIQUE
+            );
+            CREATE TABLE IF NOT EXISTS q_doc_types (
+                doc_type_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                type_name   TEXT NOT NULL UNIQUE
+            );
+            CREATE TABLE IF NOT EXISTS leg_matter_parties (
+                party_id  INTEGER PRIMARY KEY AUTOINCREMENT,
+                matter_id INTEGER NOT NULL,
+                peo_id    INTEGER,
+                role_id   INTEGER,
+                notes     TEXT NOT NULL DEFAULT '',
+                FOREIGN KEY (matter_id) REFERENCES leg_matters(matter_id),
+                FOREIGN KEY (peo_id)    REFERENCES peo(peo_id),
+                FOREIGN KEY (role_id)   REFERENCES q_party_roles(role_id)
+            );
+            CREATE TABLE IF NOT EXISTS leg_events (
+                event_id      INTEGER PRIMARY KEY AUTOINCREMENT,
+                matter_id     INTEGER NOT NULL,
+                event_type_id INTEGER,
+                event_date    TEXT NOT NULL DEFAULT '',
+                event_time    TEXT NOT NULL DEFAULT '',
+                location      TEXT NOT NULL DEFAULT '',
+                notes         TEXT NOT NULL DEFAULT '',
+                FOREIGN KEY (matter_id)     REFERENCES leg_matters(matter_id),
+                FOREIGN KEY (event_type_id) REFERENCES q_event_types(event_type_id)
+            );
+            CREATE TABLE IF NOT EXISTS leg_documents (
+                doc_id       INTEGER PRIMARY KEY AUTOINCREMENT,
+                matter_id    INTEGER NOT NULL,
+                doc_type_id  INTEGER,
+                doc_name     TEXT NOT NULL DEFAULT '',
+                date_filed   TEXT NOT NULL DEFAULT '',
+                description  TEXT NOT NULL DEFAULT '',
+                location_ref TEXT NOT NULL DEFAULT '',
+                FOREIGN KEY (matter_id)   REFERENCES leg_matters(matter_id),
+                FOREIGN KEY (doc_type_id) REFERENCES q_doc_types(doc_type_id)
+            );
+            CREATE TABLE IF NOT EXISTS leg_time (
+                time_id       INTEGER PRIMARY KEY AUTOINCREMENT,
+                matter_id     INTEGER NOT NULL,
+                owner_user_id TEXT NOT NULL,
+                entry_date    TEXT NOT NULL DEFAULT '',
+                hours         REAL NOT NULL DEFAULT 0.0,
+                rate          REAL NOT NULL DEFAULT 0.0,
+                description   TEXT NOT NULL DEFAULT '',
+                billable      TEXT NOT NULL DEFAULT 'Yes',
+                FOREIGN KEY (matter_id) REFERENCES leg_matters(matter_id)
+            );
+            CREATE TABLE IF NOT EXISTS leg_notes (
+                note_id       INTEGER PRIMARY KEY AUTOINCREMENT,
+                matter_id     INTEGER NOT NULL,
+                owner_user_id TEXT NOT NULL,
+                note_date     TEXT NOT NULL DEFAULT '',
+                author        TEXT NOT NULL DEFAULT '',
+                note_body     TEXT NOT NULL DEFAULT '',
+                FOREIGN KEY (matter_id) REFERENCES leg_matters(matter_id)
+            );
         """)
-        for name in ["Criminal", "Civil", "Family", "Corporate", "Real Estate"]:
-            cur.execute("INSERT OR IGNORE INTO q_case_types (type_name) VALUES (?)", (name,))
-        for name in ["Open", "Pending", "Closed", "On Hold"]:
-            cur.execute("INSERT OR IGNORE INTO q_case_status (status_name) VALUES (?)", (name,))
+        _seed = [
+            ("q_case_types",  "type_name",  ["Criminal","Civil","Family","Corporate","Real Estate"]),
+            ("q_case_status",  "status_name",["Open","Pending","Closed","On Hold"]),
+            ("q_party_roles",  "role_name",  ["Client","Opposing Party","Opposing Counsel",
+                                              "Co-Counsel","Expert Witness","Judge","Witness"]),
+            ("q_event_types",  "type_name",  ["Court Hearing","Deposition","Filing Deadline",
+                                              "Statute of Limitations","Meeting","Other"]),
+            ("q_doc_types",    "type_name",  ["Filing","Contract","Evidence",
+                                              "Correspondence","Court Order","Other"]),
+        ]
+        for table, col, values in _seed:
+            for v in values:
+                cur.execute(f"INSERT OR IGNORE INTO {table} ({col}) VALUES (?)", (v,))
         conn.commit()
         cur.close()
         conn.close()
 
-    def _leg_load_types(self):
+    # -------------------------------------------------------------- helpers
+
+    def _leg_qrows(self, sql, params=()):
         try:
             conn = self._db()
             cur  = conn.cursor()
-            rows = cur.execute(
-                "SELECT type_id, type_name FROM q_case_types ORDER BY type_name"
-            ).fetchall()
+            rows = cur.execute(sql, params).fetchall()
             cur.close(); conn.close()
             return rows
         except Exception as e:
-            self.log_error(f"_leg_load_types: {e}")
+            self.log_error(f"_leg_qrows: {e}")
             return []
 
+    def _leg_load_types(self):
+        return self._leg_qrows("SELECT type_id, type_name FROM q_case_types ORDER BY type_name")
+
     def _leg_load_statuses(self):
-        try:
-            conn = self._db()
-            cur  = conn.cursor()
-            rows = cur.execute(
-                "SELECT status_id, status_name FROM q_case_status ORDER BY status_name"
-            ).fetchall()
-            cur.close(); conn.close()
-            return rows
-        except Exception as e:
-            self.log_error(f"_leg_load_statuses: {e}")
-            return []
+        return self._leg_qrows("SELECT status_id, status_name FROM q_case_status ORDER BY status_name")
 
     def _leg_load_clients(self):
         owner = self.get_active_owner_user()
-        try:
-            conn = self._db()
-            cur  = conn.cursor()
-            rows = cur.execute(
-                """SELECT peo_id, name FROM peo
-                   WHERE COALESCE(owner_user_id,'')=?
-                     AND TRIM(COALESCE(name,''))<>''
-                   ORDER BY name COLLATE NOCASE""",
-                (owner,),
-            ).fetchall()
-            cur.close(); conn.close()
-            return rows
-        except Exception as e:
-            self.log_error(f"_leg_load_clients: {e}")
-            return []
+        return self._leg_qrows(
+            "SELECT peo_id, name FROM peo WHERE COALESCE(owner_user_id,'')=?"
+            " AND TRIM(COALESCE(name,''))<>'' ORDER BY name COLLATE NOCASE",
+            (owner,),
+        )
 
-    # ------------------------------------------------------------------ screen
+    def _leg_cb(self, parent, var, values, width=14):
+        cb = ttk.Combobox(parent, textvariable=var, values=values,
+                          state="readonly", width=width, foreground="black")
+        cb.pack(anchor="w")
+        return cb
+
+    def _leg_entry(self, parent, var, width=14):
+        e = tk.Entry(parent, textvariable=var, width=width,
+                     bg="white", fg="black", font=_VAL_FONT)
+        e.pack(anchor="w")
+        return e
+
+    def _leg_datepick(self, parent, var, label="Pick"):
+        tk.Button(parent, text=label,
+                  command=lambda: self.open_calendar_popup(var, title="Select Date"),
+                  bg="#1f5f8b", fg="white", relief="flat",
+                  font=("Helvetica", 8, "bold"), padx=6, pady=2,
+                  cursor="hand2").pack(anchor="w", pady=(2, 0))
+
+    def _leg_col(self, row_frame, label):
+        c = tk.Frame(row_frame, bg=_BG)
+        c.pack(side="left", padx=(0, 10), anchor="n")
+        tk.Label(c, text=label, bg=_BG, fg=_LBL_FG, font=_LBL_FONT).pack(anchor="w")
+        return c
+
+    def _leg_sep(self, row_frame):
+        tk.Frame(row_frame, bg=_LINE, width=1).pack(side="left", fill="y", padx=(0, 10))
+
+    def _leg_crud_bar(self, parent, save_cmd, delete_attr, clear_cmd, status_var):
+        bar = tk.Frame(parent, bg=_BG)
+        bar.pack(fill="x", padx=10, pady=(0, 8))
+        tk.Button(bar, text="SAVE", command=save_cmd,
+                  bg="#1e8449", **_BTN).pack(side="left", padx=(0, 6))
+        del_btn = tk.Button(bar, text="DELETE", command=lambda: None,
+                            bg="#95a5a6", fg="#2f2f2f", relief="flat",
+                            font=_BTN["font"], padx=10, pady=4, state="disabled")
+        del_btn.pack(side="left", padx=(0, 6))
+        tk.Button(bar, text="CLEAR", command=clear_cmd,
+                  bg="#566573", **_BTN).pack(side="left")
+        tk.Label(bar, textvariable=status_var, bg=_BG,
+                 fg="#aab7c4", font=("Helvetica", 9)).pack(side="left", padx=(16, 0))
+        setattr(self, delete_attr, del_btn)
+        return del_btn
+
+    def _leg_treeview(self, parent, style_name, cols, heads, widths, stretch_col, select_cb):
+        style = ttk.Style()
+        style.configure(f"{style_name}.Treeview",
+                        font=("Helvetica", 10), rowheight=22,
+                        background="#0e1726", foreground="#e0eaff",
+                        fieldbackground="#0e1726")
+        style.configure(f"{style_name}.Treeview.Heading",
+                        font=("Helvetica", 10, "bold"), foreground=_LINE)
+        wrap = tk.Frame(parent, bg=_BG)
+        wrap.pack(fill="both", expand=True, padx=8, pady=6)
+        tree = ttk.Treeview(wrap, columns=cols, show="headings",
+                            selectmode="browse", style=f"{style_name}.Treeview")
+        for col, head, width in zip(cols, heads, widths):
+            tree.heading(col, text=head)
+            tree.column(col, width=width, minwidth=40, stretch=(col == stretch_col))
+        tree.pack(side="left", fill="both", expand=True)
+        tree.bind("<<TreeviewSelect>>", select_cb)
+        vsb = ttk.Scrollbar(wrap, orient="vertical", command=tree.yview)
+        vsb.pack(side="right", fill="y")
+        hsb = ttk.Scrollbar(parent, orient="horizontal", command=tree.xview)
+        hsb.pack(fill="x", padx=8, pady=(0, 4))
+        tree.configure(yscrollcommand=vsb.set, xscrollcommand=hsb.set)
+        return tree
+
+    # ================================================================ MATTERS
 
     def show_legal_matters_screen(self):
         if not self.prepare_screen():
@@ -151,148 +278,81 @@ class LegalSlice:
 
         shell = tk.Frame(self.root, bg=_BG)
         shell.pack(expand=True, fill="both")
+        self.build_standard_action_header(shell, title_text="LEGAL MATTERS",
+                                          show_return=True, show_logout=True)
 
-        self.build_standard_action_header(
-            shell, title_text="LEGAL MATTERS",
-            show_return=True, show_logout=True,
-        )
-
-        # ── Zone 1 ──────────────────────────────────────────────────────────
         z1 = tk.LabelFrame(shell, text="Zone 1 | Matter Entry",
                            bg=_BG, fg=_LINE, font=("Helvetica", 11, "bold"),
                            highlightthickness=1, highlightbackground=_LINE)
         z1.pack(fill="x", padx=16, pady=(0, 6))
 
-        fields_row = tk.Frame(z1, bg=_BG)
-        fields_row.pack(fill="x", padx=10, pady=(8, 4))
+        fr = tk.Frame(z1, bg=_BG)
+        fr.pack(fill="x", padx=10, pady=(8, 4))
 
-        def _col(label):
-            c = tk.Frame(fields_row, bg=_BG)
-            c.pack(side="left", padx=(0, 10), anchor="n")
-            tk.Label(c, text=label, bg=_BG, fg=_LBL_FG, font=_LBL_FONT).pack(anchor="w")
-            return c
+        type_col = self._leg_col(fr, "Case Type")
+        self._leg_cb(type_col, self._leg_type_var, type_names, width=14)
+        self._leg_sep(fr)
 
-        def _sep():
-            tk.Frame(fields_row, bg=_LINE, width=1).pack(side="left", fill="y", padx=(0, 10))
-
-        # Case Type — always first
-        type_col = _col("Case Type")
-        ttk.Combobox(type_col, textvariable=self._leg_type_var, values=type_names,
-                     state="readonly", width=14, foreground="black").pack(anchor="w")
-
-        _sep()
-
-        # Client
-        client_col = _col("Client")
-        ttk.Combobox(client_col, textvariable=self._leg_client_var,
-                     values=client_labels, state="readonly", width=20,
-                     foreground="black").pack(anchor="w")
+        client_col = self._leg_col(fr, "Client")
+        self._leg_cb(client_col, self._leg_client_var, client_labels, width=20)
         if not client_labels:
             tk.Label(client_col, text="(add contacts first)",
                      bg=_BG, fg="#7fb3d3", font=_LBL_FONT).pack(anchor="w")
+        self._leg_sep(fr)
 
-        _sep()
+        matter_col = self._leg_col(fr, "Matter #")
+        matter_entry = self._leg_entry(matter_col, self._leg_matter_var, width=14)
+        self._leg_sep(fr)
 
-        # Matter number
-        matter_col = _col("Matter #")
-        matter_entry = tk.Entry(matter_col, textvariable=self._leg_matter_var,
-                                width=14, bg="white", fg="black", font=_VAL_FONT)
-        matter_entry.pack(anchor="w")
+        status_col = self._leg_col(fr, "Status")
+        self._leg_cb(status_col, self._leg_status_var, status_names, width=10)
+        self._leg_sep(fr)
 
-        _sep()
+        date_col = self._leg_col(fr, "Court Date")
+        date_entry = self._leg_entry(date_col, self._leg_date_var, width=12)
+        self._leg_datepick(date_col, self._leg_date_var)
+        self._leg_sep(fr)
 
-        # Status
-        status_col = _col("Status")
-        ttk.Combobox(status_col, textvariable=self._leg_status_var,
-                     values=status_names, state="readonly", width=10,
-                     foreground="black").pack(anchor="w")
+        notes_col = self._leg_col(fr, "Notes")
+        notes_entry = self._leg_entry(notes_col, self._leg_notes_var, width=22)
 
-        _sep()
-
-        # Court Date
-        date_col = _col("Court Date")
-        date_entry = tk.Entry(date_col, textvariable=self._leg_date_var,
-                              width=12, bg="white", fg="black", font=_VAL_FONT)
-        date_entry.pack(anchor="w")
-        tk.Button(date_col, text="Pick",
-                  command=lambda: self.open_calendar_popup(self._leg_date_var, title="Court Date"),
-                  bg="#1f5f8b", fg="white", relief="flat",
-                  font=("Helvetica", 8, "bold"), padx=6, pady=2,
-                  cursor="hand2").pack(anchor="w", pady=(2, 0))
-
-        _sep()
-
-        # Notes
-        notes_col = _col("Notes")
-        notes_entry = tk.Entry(notes_col, textvariable=self._leg_notes_var,
-                               width=22, bg="white", fg="black", font=_VAL_FONT)
-        notes_entry.pack(anchor="w")
-
-        # ── CRUD bar ────────────────────────────────────────────────────────
         crud = tk.Frame(z1, bg=_BG)
         crud.pack(fill="x", padx=10, pady=(0, 8))
-
         tk.Button(crud, text="SAVE", command=self._leg_save,
                   bg="#1e8449", **_BTN).pack(side="left", padx=(0, 6))
-
         self._leg_del_btn = tk.Button(
             crud, text="DELETE", command=self._leg_delete,
             bg="#95a5a6", fg="#2f2f2f", relief="flat",
-            font=_BTN["font"], padx=10, pady=4, state="disabled",
-        )
+            font=_BTN["font"], padx=10, pady=4, state="disabled")
         self._leg_del_btn.pack(side="left", padx=(0, 6))
-
         tk.Button(crud, text="CLEAR", command=self._leg_clear_form,
                   bg="#566573", **_BTN).pack(side="left")
-
+        self._leg_open_btn = tk.Button(
+            crud, text="OPEN MATTER ▶",
+            command=lambda: self._leg_open_matter(),
+            bg="#17618a", **_BTN, state="disabled")
+        self._leg_open_btn.pack(side="left", padx=(12, 0))
         tk.Label(crud, textvariable=self._leg_status_bar,
                  bg=_BG, fg="#aab7c4", font=("Helvetica", 9)).pack(side="left", padx=(16, 0))
 
-        self.bind_enter_navigation(
-            [matter_entry, date_entry, notes_entry],
-            on_submit=self._leg_save,
-        )
+        self.bind_enter_navigation([matter_entry, date_entry, notes_entry],
+                                   on_submit=self._leg_save)
 
-        # ── Zone 3 ──────────────────────────────────────────────────────────
         z3 = tk.LabelFrame(shell, text="Zone 3 | Existing Matters",
                            bg=_BG, fg=_LINE, font=("Helvetica", 11, "bold"))
         z3.pack(fill="both", expand=True, padx=16, pady=(0, 10))
-
-        cols   = ("type", "client", "matter", "status", "court_date")
-        heads  = ("Case Type", "Client", "Matter #", "Status", "Court Date")
-        widths = (110, 200, 100, 90, 100)
-
-        tree_wrap = tk.Frame(z3, bg=_BG)
-        tree_wrap.pack(fill="both", expand=True, padx=8, pady=6)
-
-        style = ttk.Style()
-        style.configure("Legal.Treeview",
-                        font=("Helvetica", 10), rowheight=22,
-                        background="#0e1726", foreground="#e0eaff",
-                        fieldbackground="#0e1726")
-        style.configure("Legal.Treeview.Heading",
-                        font=("Helvetica", 10, "bold"), foreground=_LINE)
-
-        self._leg_tree = ttk.Treeview(
-            tree_wrap, columns=cols, show="headings",
-            selectmode="browse", style="Legal.Treeview",
+        self._leg_tree = self._leg_treeview(
+            z3, "LegMatters",
+            ("type","client","matter","status","court_date"),
+            ("Case Type","Client","Matter #","Status","Court Date"),
+            (110, 200, 100, 90, 100), "client", self._leg_on_select,
         )
-        for col, head, width in zip(cols, heads, widths):
-            self._leg_tree.heading(col, text=head)
-            self._leg_tree.column(col, width=width, minwidth=40,
-                                  stretch=(col == "client"))
-        self._leg_tree.pack(side="left", fill="both", expand=True)
-        self._leg_tree.bind("<<TreeviewSelect>>", self._leg_on_select)
-
-        vsb = ttk.Scrollbar(tree_wrap, orient="vertical", command=self._leg_tree.yview)
-        vsb.pack(side="right", fill="y")
-        hsb = ttk.Scrollbar(z3, orient="horizontal", command=self._leg_tree.xview)
-        hsb.pack(fill="x", padx=8, pady=(0, 4))
-        self._leg_tree.configure(yscrollcommand=vsb.set, xscrollcommand=hsb.set)
-
         self._leg_refresh_tree()
 
-    # ------------------------------------------------------------------ CRUD
+    def _leg_open_matter(self):
+        if self._leg_edit_id is None:
+            return
+        self.show_matter_detail_screen(self._leg_edit_id)
 
     def _leg_save(self):
         type_name   = self._leg_type_var.get().strip()
@@ -301,168 +361,835 @@ class LegalSlice:
         status_name = self._leg_status_var.get().strip()
         court_date  = self._leg_date_var.get().strip()
         notes       = self._leg_notes_var.get().strip()
-
         if not type_name:
-            self._leg_status_bar.set("Select a case type.")
-            return
+            self._leg_status_bar.set("Select a case type."); return
         if not matter_num:
-            self._leg_status_bar.set("Matter number is required.")
-            return
-
+            self._leg_status_bar.set("Matter number is required."); return
         type_id   = self._leg_type_map.get(type_name)
         status_id = self._leg_status_map.get(status_name)
         peo_id    = self._leg_client_map.get(client_key) if client_key else None
         owner     = self.get_active_owner_user()
         now       = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-
         conn = None
         try:
-            conn = self._db()
-            cur  = conn.cursor()
+            conn = self._db(); cur = conn.cursor()
             if self._leg_edit_id is None:
                 cur.execute(
-                    """INSERT INTO leg_matters
-                       (owner_user_id, type_id, peo_id, matter_number,
-                        status_id, court_date, notes, created_at)
-                       VALUES (?,?,?,?,?,?,?,?)""",
-                    (owner, type_id, peo_id, matter_num,
-                     status_id, court_date, notes, now),
-                )
+                    "INSERT INTO leg_matters (owner_user_id,type_id,peo_id,matter_number,"
+                    "status_id,court_date,notes,created_at) VALUES (?,?,?,?,?,?,?,?)",
+                    (owner,type_id,peo_id,matter_num,status_id,court_date,notes,now))
                 self._leg_status_bar.set(f"Saved — {matter_num}")
             else:
                 cur.execute(
-                    """UPDATE leg_matters
-                       SET type_id=?, peo_id=?, matter_number=?,
-                           status_id=?, court_date=?, notes=?
-                       WHERE matter_id=? AND owner_user_id=?""",
-                    (type_id, peo_id, matter_num, status_id,
-                     court_date, notes, self._leg_edit_id, owner),
-                )
+                    "UPDATE leg_matters SET type_id=?,peo_id=?,matter_number=?,"
+                    "status_id=?,court_date=?,notes=? WHERE matter_id=? AND owner_user_id=?",
+                    (type_id,peo_id,matter_num,status_id,court_date,notes,
+                     self._leg_edit_id,owner))
                 self._leg_status_bar.set(f"Updated — {matter_num}")
-            conn.commit()
-            cur.close()
-            conn.close()
+            conn.commit(); cur.close(); conn.close()
         except Exception as e:
             self.log_error(f"_leg_save: {e}")
             try: conn.close()
             except Exception: pass
-            self._leg_status_bar.set("Save failed — see log.")
-            return
-
+            self._leg_status_bar.set("Save failed."); return
         self._leg_clear_form()
         self._leg_refresh_tree()
 
     def _leg_delete(self):
-        if self._leg_edit_id is None:
-            return
-        if not messagebox.askyesno("Confirm Delete", "Delete this matter?"):
-            return
+        if self._leg_edit_id is None: return
+        if not messagebox.askyesno("Confirm Delete", "Delete this matter and all its sub-records?"): return
         conn = None
         try:
-            conn = self._db()
-            cur  = conn.cursor()
-            cur.execute(
-                "DELETE FROM leg_matters WHERE matter_id=? AND owner_user_id=?",
-                (self._leg_edit_id, self.get_active_owner_user()),
-            )
-            conn.commit()
-            cur.close()
-            conn.close()
+            conn = self._db(); cur = conn.cursor()
+            for tbl in ("leg_matter_parties","leg_events","leg_documents","leg_time","leg_notes"):
+                cur.execute(f"DELETE FROM {tbl} WHERE matter_id=?", (self._leg_edit_id,))
+            cur.execute("DELETE FROM leg_matters WHERE matter_id=? AND owner_user_id=?",
+                        (self._leg_edit_id, self.get_active_owner_user()))
+            conn.commit(); cur.close(); conn.close()
         except Exception as e:
             self.log_error(f"_leg_delete: {e}")
             try: conn.close()
             except Exception: pass
-            self._leg_status_bar.set("Delete failed — see log.")
-            return
+            self._leg_status_bar.set("Delete failed."); return
         self._leg_clear_form()
         self._leg_refresh_tree()
 
     def _leg_clear_form(self):
         self._leg_edit_id = None
-        self._leg_client_var.set("")
-        self._leg_matter_var.set("")
-        self._leg_date_var.set("")
-        self._leg_notes_var.set("")
+        self._leg_client_var.set(""); self._leg_matter_var.set("")
+        self._leg_date_var.set(""); self._leg_notes_var.set("")
         self._leg_del_btn.config(state="disabled")
+        self._leg_open_btn.config(state="disabled")
         if hasattr(self, "_leg_tree"):
             for iid in self._leg_tree.selection():
                 self._leg_tree.selection_remove(iid)
 
     def _leg_on_select(self, _event=None):
         sel = self._leg_tree.selection()
-        if not sel:
-            return
+        if not sel: return
         matter_id = self._leg_tree_map.get(sel[0])
-        if matter_id is None:
-            return
-        conn = None
-        try:
-            conn = self._db()
-            cur  = conn.cursor()
-            row  = cur.execute(
-                """SELECT m.matter_id, t.type_name, p.name, m.peo_id,
-                          m.matter_number, s.status_name, m.court_date, m.notes
-                   FROM leg_matters m
-                   LEFT JOIN q_case_types  t ON t.type_id   = m.type_id
-                   LEFT JOIN q_case_status s ON s.status_id = m.status_id
-                   LEFT JOIN peo           p ON p.peo_id    = m.peo_id
-                   WHERE m.matter_id=?""",
-                (matter_id,),
-            ).fetchone()
-            cur.close()
-            conn.close()
-        except Exception as e:
-            self.log_error(f"_leg_on_select: {e}")
-            return
-        if not row:
-            return
-
+        if matter_id is None: return
+        rows = self._leg_qrows(
+            "SELECT m.matter_id,t.type_name,p.name,m.peo_id,m.matter_number,"
+            "s.status_name,m.court_date,m.notes "
+            "FROM leg_matters m "
+            "LEFT JOIN q_case_types t  ON t.type_id=m.type_id "
+            "LEFT JOIN q_case_status s ON s.status_id=m.status_id "
+            "LEFT JOIN peo p           ON p.peo_id=m.peo_id "
+            "WHERE m.matter_id=?", (matter_id,))
+        if not rows: return
+        row = rows[0]
         self._leg_edit_id = row[0]
-        if row[1]:
-            self._leg_type_var.set(row[1])
+        if row[1]: self._leg_type_var.set(row[1])
         if row[2] and row[3]:
             key = f"{row[2]} (#{row[3]})"
-            if key in self._leg_client_map:
-                self._leg_client_var.set(key)
+            if key in self._leg_client_map: self._leg_client_var.set(key)
         self._leg_matter_var.set(row[4] or "")
-        if row[5]:
-            self._leg_status_var.set(row[5])
+        if row[5]: self._leg_status_var.set(row[5])
         self._leg_date_var.set(row[6] or "")
         self._leg_notes_var.set(row[7] or "")
         self._leg_del_btn.config(state="normal")
-        self._leg_status_bar.set("Loaded for editing — Save to update.")
+        self._leg_open_btn.config(state="normal")
+        self._leg_status_bar.set("Loaded — Save to update or OPEN MATTER for sub-records.")
 
     def _leg_refresh_tree(self):
-        if not hasattr(self, "_leg_tree"):
-            return
+        if not hasattr(self, "_leg_tree"): return
         self._leg_tree.delete(*self._leg_tree.get_children())
         self._leg_tree_map.clear()
         owner = self.get_active_owner_user()
+        rows = self._leg_qrows(
+            "SELECT m.matter_id,t.type_name,COALESCE(p.name,'—'),"
+            "m.matter_number,s.status_name,m.court_date "
+            "FROM leg_matters m "
+            "LEFT JOIN q_case_types t  ON t.type_id=m.type_id "
+            "LEFT JOIN q_case_status s ON s.status_id=m.status_id "
+            "LEFT JOIN peo p           ON p.peo_id=m.peo_id "
+            "WHERE m.owner_user_id=? ORDER BY m.matter_id DESC", (owner,))
+        for row in rows:
+            matter_id,type_name,client,matter_num,status,court_date = row
+            iid = self._leg_tree.insert("","end",
+                values=(type_name or "—",client,matter_num,status or "—",court_date or ""))
+            self._leg_tree_map[iid] = matter_id
+
+    # ============================================================ MATTER DETAIL
+
+    def show_matter_detail_screen(self, matter_id):
+        if not self.prepare_screen():
+            return
+        self.current_screen_id = "LEGAL_MATTER_DETAIL"
+        self._legd_matter_id   = matter_id
+        self._legd_active_view = "PARTIES"
+        self._legd_edit_id     = None
+
+        # Look up matter summary for header
+        rows = self._leg_qrows(
+            "SELECT m.matter_number,t.type_name,COALESCE(p.name,'—'),s.status_name "
+            "FROM leg_matters m "
+            "LEFT JOIN q_case_types t  ON t.type_id=m.type_id "
+            "LEFT JOIN q_case_status s ON s.status_id=m.status_id "
+            "LEFT JOIN peo p           ON p.peo_id=m.peo_id "
+            "WHERE m.matter_id=?", (matter_id,))
+        matter_num, case_type, client, status = (rows[0] if rows
+                                                  else ("?","?","?","?"))
+
+        shell = tk.Frame(self.root, bg=_BG)
+        shell.pack(expand=True, fill="both")
+        self._legd_shell = shell
+
+        self.build_standard_action_header(shell, title_text="MATTER DETAIL",
+                                          show_return=True, show_logout=True)
+
+        # Matter summary + back
+        hdr = tk.Frame(shell, bg="#0e1726", padx=12, pady=6)
+        hdr.pack(fill="x", padx=16, pady=(0, 4))
+        tk.Button(hdr, text="← ALL MATTERS", command=self.show_legal_matters_screen,
+                  bg="#2c3e50", **_BTN).pack(side="left", padx=(0, 16))
+        tk.Label(hdr, text=f"Matter: {matter_num}  |  {case_type}  |  {client}  |  {status}",
+                 bg="#0e1726", fg="#f4c26b", font=("Helvetica", 11, "bold")).pack(side="left")
+
+        # Sub-nav
+        nav = tk.Frame(shell, bg=_BG)
+        nav.pack(fill="x", padx=16, pady=(0, 4))
+        self._legd_nav_btns = {}
+        for view in _DETAIL_VIEWS:
+            btn = tk.Button(nav, text=view,
+                            command=lambda v=view: self._legd_switch_view(v),
+                            bg="#17618a", fg="white", relief="flat",
+                            font=("Helvetica", 9, "bold"), padx=12, pady=4,
+                            cursor="hand2", activeforeground="white",
+                            activebackground="#1f8aaa")
+            btn.pack(side="left", padx=(0, 4))
+            self._legd_nav_btns[view] = btn
+
+        # Content area (swapped on view change)
+        self._legd_content = tk.Frame(shell, bg=_BG)
+        self._legd_content.pack(fill="both", expand=True)
+
+        self._legd_switch_view("PARTIES")
+
+    def _legd_switch_view(self, view_name):
+        self._legd_active_view = view_name
+        self._legd_edit_id = None
+        for v, btn in self._legd_nav_btns.items():
+            btn.config(bg="#1a5276" if v == view_name else "#17618a")
+        for w in self._legd_content.winfo_children():
+            w.destroy()
+        {
+            "PARTIES":   self._legd_build_parties,
+            "EVENTS":    self._legd_build_events,
+            "DOCUMENTS": self._legd_build_documents,
+            "TIME":      self._legd_build_time,
+            "NOTES":     self._legd_build_notes,
+        }[view_name](self._legd_content)
+
+    # -------------------------------------------------- PARTIES sub-view
+
+    def _legd_build_parties(self, parent):
+        self._legd_p_person_var = tk.StringVar()
+        self._legd_p_role_var   = tk.StringVar()
+        self._legd_p_notes_var  = tk.StringVar()
+        self._legd_p_status_var = tk.StringVar(value="Select a role to begin.")
+
+        roles    = self._leg_qrows("SELECT role_id, role_name FROM q_party_roles ORDER BY role_name")
+        role_map = {r[1]: r[0] for r in roles}
+        self._legd_p_role_map = role_map
+        if roles: self._legd_p_role_var.set(roles[0][1])
+
+        clients     = self._leg_load_clients()
+        client_lbls = [f"{r[1]} (#{r[0]})" for r in clients]
+        self._legd_p_client_map = {f"{r[1]} (#{r[0]})": r[0] for r in clients}
+
+        z1 = tk.LabelFrame(parent, text="Zone 1 | Party Entry",
+                           bg=_BG, fg=_LINE, font=("Helvetica", 10, "bold"))
+        z1.pack(fill="x", padx=8, pady=(0, 4))
+        fr = tk.Frame(z1, bg=_BG); fr.pack(fill="x", padx=8, pady=(6, 4))
+
+        self._leg_cb(self._leg_col(fr, "Role"),   self._legd_p_role_var,
+                     list(role_map.keys()), width=14)
+        self._leg_sep(fr)
+        self._leg_cb(self._leg_col(fr, "Person"), self._legd_p_person_var,
+                     client_lbls, width=20)
+        self._leg_sep(fr)
+        self._leg_entry(self._leg_col(fr, "Notes"), self._legd_p_notes_var, width=24)
+
+        self._leg_crud_bar(z1, self._legd_p_save, "_legd_p_del_btn",
+                           self._legd_p_clear, self._legd_p_status_var)
+        self._legd_p_del_btn.config(command=self._legd_p_delete)
+
+        z3 = tk.LabelFrame(parent, text="Zone 3 | Parties",
+                           bg=_BG, fg=_LINE, font=("Helvetica", 10, "bold"))
+        z3.pack(fill="both", expand=True, padx=8, pady=(0, 6))
+        self._legd_p_tree = self._leg_treeview(
+            z3, "LegParties",
+            ("role","person","notes"), ("Role","Person","Notes"),
+            (120, 200, 260), "person", self._legd_p_on_select)
+        self._legd_p_refresh()
+
+    def _legd_p_save(self):
+        role_name  = self._legd_p_role_var.get().strip()
+        client_key = self._legd_p_person_var.get().strip()
+        notes      = self._legd_p_notes_var.get().strip()
+        if not role_name:
+            self._legd_p_status_var.set("Select a role."); return
+        role_id = self._legd_p_role_map.get(role_name)
+        peo_id  = self._legd_p_client_map.get(client_key) if client_key else None
         conn = None
         try:
-            conn = self._db()
-            cur  = conn.cursor()
-            rows = cur.execute(
-                """SELECT m.matter_id, t.type_name, COALESCE(p.name, '—'),
-                          m.matter_number, s.status_name, m.court_date
-                   FROM leg_matters m
-                   LEFT JOIN q_case_types  t ON t.type_id   = m.type_id
-                   LEFT JOIN q_case_status s ON s.status_id = m.status_id
-                   LEFT JOIN peo           p ON p.peo_id    = m.peo_id
-                   WHERE m.owner_user_id=?
-                   ORDER BY m.matter_id DESC""",
-                (owner,),
-            ).fetchall()
-            cur.close()
-            conn.close()
+            conn = self._db(); cur = conn.cursor()
+            if self._legd_edit_id is None:
+                cur.execute(
+                    "INSERT INTO leg_matter_parties (matter_id,peo_id,role_id,notes) VALUES (?,?,?,?)",
+                    (self._legd_matter_id, peo_id, role_id, notes))
+                self._legd_p_status_var.set("Party added.")
+            else:
+                cur.execute(
+                    "UPDATE leg_matter_parties SET peo_id=?,role_id=?,notes=? WHERE party_id=?",
+                    (peo_id, role_id, notes, self._legd_edit_id))
+                self._legd_p_status_var.set("Party updated.")
+            conn.commit(); cur.close(); conn.close()
         except Exception as e:
-            self.log_error(f"_leg_refresh_tree: {e}")
+            self.log_error(f"_legd_p_save: {e}")
+            try: conn.close()
+            except Exception: pass
+            self._legd_p_status_var.set("Save failed."); return
+        self._legd_p_clear(); self._legd_p_refresh()
+
+    def _legd_p_delete(self):
+        if self._legd_edit_id is None: return
+        if not messagebox.askyesno("Confirm", "Remove this party?"): return
+        conn = None
+        try:
+            conn = self._db(); cur = conn.cursor()
+            cur.execute("DELETE FROM leg_matter_parties WHERE party_id=?", (self._legd_edit_id,))
+            conn.commit(); cur.close(); conn.close()
+        except Exception as e:
+            self.log_error(f"_legd_p_delete: {e}")
+            try: conn.close()
+            except Exception: pass
             return
+        self._legd_p_clear(); self._legd_p_refresh()
+
+    def _legd_p_clear(self):
+        self._legd_edit_id = None
+        self._legd_p_person_var.set(""); self._legd_p_notes_var.set("")
+        self._legd_p_del_btn.config(state="disabled")
+
+    def _legd_p_on_select(self, _e=None):
+        sel = self._legd_p_tree.selection()
+        if not sel: return
+        pid = getattr(self, "_legd_p_tree_map", {}).get(sel[0])
+        if pid is None: return
+        rows = self._leg_qrows(
+            "SELECT lp.party_id,r.role_name,p.name,lp.peo_id,lp.notes "
+            "FROM leg_matter_parties lp "
+            "LEFT JOIN q_party_roles r ON r.role_id=lp.role_id "
+            "LEFT JOIN peo p ON p.peo_id=lp.peo_id "
+            "WHERE lp.party_id=?", (pid,))
+        if not rows: return
+        row = rows[0]
+        self._legd_edit_id = row[0]
+        if row[1]: self._legd_p_role_var.set(row[1])
+        if row[2] and row[3]:
+            key = f"{row[2]} (#{row[3]})"
+            if key in self._legd_p_client_map: self._legd_p_person_var.set(key)
+        self._legd_p_notes_var.set(row[4] or "")
+        self._legd_p_del_btn.config(state="normal")
+        self._legd_p_status_var.set("Loaded for editing.")
+
+    def _legd_p_refresh(self):
+        if not hasattr(self, "_legd_p_tree"): return
+        self._legd_p_tree_map = {}
+        self._legd_p_tree.delete(*self._legd_p_tree.get_children())
+        rows = self._leg_qrows(
+            "SELECT lp.party_id,r.role_name,COALESCE(p.name,'—'),lp.notes "
+            "FROM leg_matter_parties lp "
+            "LEFT JOIN q_party_roles r ON r.role_id=lp.role_id "
+            "LEFT JOIN peo p ON p.peo_id=lp.peo_id "
+            "WHERE lp.matter_id=? ORDER BY r.role_name,p.name", (self._legd_matter_id,))
         for row in rows:
-            matter_id, type_name, client, matter_num, status, court_date = row
-            iid = self._leg_tree.insert(
-                "", "end",
-                values=(type_name or "—", client, matter_num,
-                        status or "—", court_date or ""),
-            )
-            self._leg_tree_map[iid] = matter_id
+            iid = self._legd_p_tree.insert("","end", values=(row[1] or "—", row[2], row[3] or ""))
+            self._legd_p_tree_map[iid] = row[0]
+
+    # -------------------------------------------------- EVENTS sub-view
+
+    def _legd_build_events(self, parent):
+        self._legd_e_type_var     = tk.StringVar()
+        self._legd_e_date_var     = tk.StringVar()
+        self._legd_e_time_var     = tk.StringVar()
+        self._legd_e_loc_var      = tk.StringVar()
+        self._legd_e_notes_var    = tk.StringVar()
+        self._legd_e_status_var   = tk.StringVar(value="Select an event type.")
+
+        etypes    = self._leg_qrows("SELECT event_type_id,type_name FROM q_event_types ORDER BY type_name")
+        self._legd_e_type_map = {r[1]: r[0] for r in etypes}
+        if etypes: self._legd_e_type_var.set(etypes[0][1])
+
+        z1 = tk.LabelFrame(parent, text="Zone 1 | Event Entry",
+                           bg=_BG, fg=_LINE, font=("Helvetica", 10, "bold"))
+        z1.pack(fill="x", padx=8, pady=(0, 4))
+        fr = tk.Frame(z1, bg=_BG); fr.pack(fill="x", padx=8, pady=(6, 4))
+
+        self._leg_cb(self._leg_col(fr, "Event Type"), self._legd_e_type_var,
+                     list(self._legd_e_type_map.keys()), width=16)
+        self._leg_sep(fr)
+
+        date_col = self._leg_col(fr, "Date")
+        self._leg_entry(date_col, self._legd_e_date_var, width=12)
+        self._leg_datepick(date_col, self._legd_e_date_var)
+        self._leg_sep(fr)
+
+        self._leg_entry(self._leg_col(fr, "Time (HH:MM)"), self._legd_e_time_var, width=8)
+        self._leg_sep(fr)
+        self._leg_entry(self._leg_col(fr, "Location"), self._legd_e_loc_var, width=18)
+        self._leg_sep(fr)
+        self._leg_entry(self._leg_col(fr, "Notes"), self._legd_e_notes_var, width=20)
+
+        self._leg_crud_bar(z1, self._legd_e_save, "_legd_e_del_btn",
+                           self._legd_e_clear, self._legd_e_status_var)
+        self._legd_e_del_btn.config(command=self._legd_e_delete)
+
+        z3 = tk.LabelFrame(parent, text="Zone 3 | Events",
+                           bg=_BG, fg=_LINE, font=("Helvetica", 10, "bold"))
+        z3.pack(fill="both", expand=True, padx=8, pady=(0, 6))
+        self._legd_e_tree = self._leg_treeview(
+            z3, "LegEvents",
+            ("type","date","time","location","notes"),
+            ("Type","Date","Time","Location","Notes"),
+            (130, 90, 70, 140, 160), "location", self._legd_e_on_select)
+        self._legd_e_tree_map = {}
+        self._legd_e_refresh()
+
+    def _legd_e_save(self):
+        type_name = self._legd_e_type_var.get().strip()
+        if not type_name:
+            self._legd_e_status_var.set("Select an event type."); return
+        type_id = self._legd_e_type_map.get(type_name)
+        conn = None
+        try:
+            conn = self._db(); cur = conn.cursor()
+            vals = (self._legd_matter_id, type_id,
+                    self._legd_e_date_var.get().strip(),
+                    self._legd_e_time_var.get().strip(),
+                    self._legd_e_loc_var.get().strip(),
+                    self._legd_e_notes_var.get().strip())
+            if self._legd_edit_id is None:
+                cur.execute("INSERT INTO leg_events (matter_id,event_type_id,event_date,"
+                            "event_time,location,notes) VALUES (?,?,?,?,?,?)", vals)
+                self._legd_e_status_var.set("Event added.")
+            else:
+                cur.execute("UPDATE leg_events SET event_type_id=?,event_date=?,event_time=?,"
+                            "location=?,notes=? WHERE event_id=?",
+                            (type_id,) + vals[2:] + (self._legd_edit_id,))
+                self._legd_e_status_var.set("Event updated.")
+            conn.commit(); cur.close(); conn.close()
+        except Exception as e:
+            self.log_error(f"_legd_e_save: {e}")
+            try: conn.close()
+            except Exception: pass
+            self._legd_e_status_var.set("Save failed."); return
+        self._legd_e_clear(); self._legd_e_refresh()
+
+    def _legd_e_delete(self):
+        if self._legd_edit_id is None: return
+        if not messagebox.askyesno("Confirm", "Delete this event?"): return
+        conn = None
+        try:
+            conn = self._db(); cur = conn.cursor()
+            cur.execute("DELETE FROM leg_events WHERE event_id=?", (self._legd_edit_id,))
+            conn.commit(); cur.close(); conn.close()
+        except Exception as e:
+            self.log_error(f"_legd_e_delete: {e}")
+            try: conn.close()
+            except Exception: pass
+            return
+        self._legd_e_clear(); self._legd_e_refresh()
+
+    def _legd_e_clear(self):
+        self._legd_edit_id = None
+        for v in (self._legd_e_date_var, self._legd_e_time_var,
+                  self._legd_e_loc_var, self._legd_e_notes_var):
+            v.set("")
+        self._legd_e_del_btn.config(state="disabled")
+
+    def _legd_e_on_select(self, _e=None):
+        sel = self._legd_e_tree.selection()
+        if not sel: return
+        eid = self._legd_e_tree_map.get(sel[0])
+        if eid is None: return
+        rows = self._leg_qrows(
+            "SELECT e.event_id,t.type_name,e.event_date,e.event_time,e.location,e.notes "
+            "FROM leg_events e LEFT JOIN q_event_types t ON t.event_type_id=e.event_type_id "
+            "WHERE e.event_id=?", (eid,))
+        if not rows: return
+        row = rows[0]
+        self._legd_edit_id = row[0]
+        if row[1]: self._legd_e_type_var.set(row[1])
+        self._legd_e_date_var.set(row[2] or "")
+        self._legd_e_time_var.set(row[3] or "")
+        self._legd_e_loc_var.set(row[4] or "")
+        self._legd_e_notes_var.set(row[5] or "")
+        self._legd_e_del_btn.config(state="normal")
+        self._legd_e_status_var.set("Loaded for editing.")
+
+    def _legd_e_refresh(self):
+        if not hasattr(self, "_legd_e_tree"): return
+        self._legd_e_tree_map = {}
+        self._legd_e_tree.delete(*self._legd_e_tree.get_children())
+        rows = self._leg_qrows(
+            "SELECT e.event_id,t.type_name,e.event_date,e.event_time,e.location,e.notes "
+            "FROM leg_events e LEFT JOIN q_event_types t ON t.event_type_id=e.event_type_id "
+            "WHERE e.matter_id=? ORDER BY e.event_date DESC,e.event_time", (self._legd_matter_id,))
+        for row in rows:
+            iid = self._legd_e_tree.insert("","end",
+                values=(row[1] or "—", row[2] or "", row[3] or "", row[4] or "", row[5] or ""))
+            self._legd_e_tree_map[iid] = row[0]
+
+    # -------------------------------------------------- DOCUMENTS sub-view
+
+    def _legd_build_documents(self, parent):
+        self._legd_d_type_var   = tk.StringVar()
+        self._legd_d_name_var   = tk.StringVar()
+        self._legd_d_date_var   = tk.StringVar()
+        self._legd_d_desc_var   = tk.StringVar()
+        self._legd_d_loc_var    = tk.StringVar()
+        self._legd_d_status_var = tk.StringVar(value="Select a document type.")
+
+        dtypes    = self._leg_qrows("SELECT doc_type_id,type_name FROM q_doc_types ORDER BY type_name")
+        self._legd_d_type_map = {r[1]: r[0] for r in dtypes}
+        if dtypes: self._legd_d_type_var.set(dtypes[0][1])
+
+        z1 = tk.LabelFrame(parent, text="Zone 1 | Document Entry",
+                           bg=_BG, fg=_LINE, font=("Helvetica", 10, "bold"))
+        z1.pack(fill="x", padx=8, pady=(0, 4))
+        fr = tk.Frame(z1, bg=_BG); fr.pack(fill="x", padx=8, pady=(6, 4))
+
+        self._leg_cb(self._leg_col(fr, "Doc Type"), self._legd_d_type_var,
+                     list(self._legd_d_type_map.keys()), width=14)
+        self._leg_sep(fr)
+        self._leg_entry(self._leg_col(fr, "Document Name"), self._legd_d_name_var, width=20)
+        self._leg_sep(fr)
+        date_col = self._leg_col(fr, "Date Filed")
+        self._leg_entry(date_col, self._legd_d_date_var, width=12)
+        self._leg_datepick(date_col, self._legd_d_date_var)
+        self._leg_sep(fr)
+        self._leg_entry(self._leg_col(fr, "Location/Path"), self._legd_d_loc_var, width=18)
+        self._leg_sep(fr)
+        self._leg_entry(self._leg_col(fr, "Description"), self._legd_d_desc_var, width=22)
+
+        self._leg_crud_bar(z1, self._legd_d_save, "_legd_d_del_btn",
+                           self._legd_d_clear, self._legd_d_status_var)
+        self._legd_d_del_btn.config(command=self._legd_d_delete)
+
+        z3 = tk.LabelFrame(parent, text="Zone 3 | Documents",
+                           bg=_BG, fg=_LINE, font=("Helvetica", 10, "bold"))
+        z3.pack(fill="both", expand=True, padx=8, pady=(0, 6))
+        self._legd_d_tree = self._leg_treeview(
+            z3, "LegDocs",
+            ("type","name","date","location","desc"),
+            ("Type","Document Name","Date Filed","Location","Description"),
+            (100, 180, 90, 140, 160), "name", self._legd_d_on_select)
+        self._legd_d_tree_map = {}
+        self._legd_d_refresh()
+
+    def _legd_d_save(self):
+        type_name = self._legd_d_type_var.get().strip()
+        doc_name  = self._legd_d_name_var.get().strip()
+        if not type_name:
+            self._legd_d_status_var.set("Select a document type."); return
+        if not doc_name:
+            self._legd_d_status_var.set("Document name is required."); return
+        type_id = self._legd_d_type_map.get(type_name)
+        conn = None
+        try:
+            conn = self._db(); cur = conn.cursor()
+            vals = (self._legd_matter_id, type_id, doc_name,
+                    self._legd_d_date_var.get().strip(),
+                    self._legd_d_desc_var.get().strip(),
+                    self._legd_d_loc_var.get().strip())
+            if self._legd_edit_id is None:
+                cur.execute("INSERT INTO leg_documents (matter_id,doc_type_id,doc_name,"
+                            "date_filed,description,location_ref) VALUES (?,?,?,?,?,?)", vals)
+                self._legd_d_status_var.set("Document added.")
+            else:
+                cur.execute("UPDATE leg_documents SET doc_type_id=?,doc_name=?,date_filed=?,"
+                            "description=?,location_ref=? WHERE doc_id=?",
+                            (type_id,) + vals[2:] + (self._legd_edit_id,))
+                self._legd_d_status_var.set("Document updated.")
+            conn.commit(); cur.close(); conn.close()
+        except Exception as e:
+            self.log_error(f"_legd_d_save: {e}")
+            try: conn.close()
+            except Exception: pass
+            self._legd_d_status_var.set("Save failed."); return
+        self._legd_d_clear(); self._legd_d_refresh()
+
+    def _legd_d_delete(self):
+        if self._legd_edit_id is None: return
+        if not messagebox.askyesno("Confirm", "Delete this document record?"): return
+        conn = None
+        try:
+            conn = self._db(); cur = conn.cursor()
+            cur.execute("DELETE FROM leg_documents WHERE doc_id=?", (self._legd_edit_id,))
+            conn.commit(); cur.close(); conn.close()
+        except Exception as e:
+            self.log_error(f"_legd_d_delete: {e}")
+            try: conn.close()
+            except Exception: pass
+            return
+        self._legd_d_clear(); self._legd_d_refresh()
+
+    def _legd_d_clear(self):
+        self._legd_edit_id = None
+        for v in (self._legd_d_name_var, self._legd_d_date_var,
+                  self._legd_d_desc_var, self._legd_d_loc_var):
+            v.set("")
+        self._legd_d_del_btn.config(state="disabled")
+
+    def _legd_d_on_select(self, _e=None):
+        sel = self._legd_d_tree.selection()
+        if not sel: return
+        did = self._legd_d_tree_map.get(sel[0])
+        if did is None: return
+        rows = self._leg_qrows(
+            "SELECT d.doc_id,t.type_name,d.doc_name,d.date_filed,d.description,d.location_ref "
+            "FROM leg_documents d LEFT JOIN q_doc_types t ON t.doc_type_id=d.doc_type_id "
+            "WHERE d.doc_id=?", (did,))
+        if not rows: return
+        row = rows[0]
+        self._legd_edit_id = row[0]
+        if row[1]: self._legd_d_type_var.set(row[1])
+        self._legd_d_name_var.set(row[2] or "")
+        self._legd_d_date_var.set(row[3] or "")
+        self._legd_d_desc_var.set(row[4] or "")
+        self._legd_d_loc_var.set(row[5] or "")
+        self._legd_d_del_btn.config(state="normal")
+        self._legd_d_status_var.set("Loaded for editing.")
+
+    def _legd_d_refresh(self):
+        if not hasattr(self, "_legd_d_tree"): return
+        self._legd_d_tree_map = {}
+        self._legd_d_tree.delete(*self._legd_d_tree.get_children())
+        rows = self._leg_qrows(
+            "SELECT d.doc_id,t.type_name,d.doc_name,d.date_filed,d.location_ref,d.description "
+            "FROM leg_documents d LEFT JOIN q_doc_types t ON t.doc_type_id=d.doc_type_id "
+            "WHERE d.matter_id=? ORDER BY d.date_filed DESC,d.doc_name", (self._legd_matter_id,))
+        for row in rows:
+            iid = self._legd_d_tree.insert("","end",
+                values=(row[1] or "—", row[2] or "", row[3] or "",
+                        row[4] or "", row[5] or ""))
+            self._legd_d_tree_map[iid] = row[0]
+
+    # -------------------------------------------------- TIME sub-view
+
+    def _legd_build_time(self, parent):
+        self._legd_t_date_var     = tk.StringVar(value=datetime.now().strftime("%Y-%m-%d"))
+        self._legd_t_hours_var    = tk.StringVar()
+        self._legd_t_rate_var     = tk.StringVar(value="0.00")
+        self._legd_t_bill_var     = tk.StringVar(value="Yes")
+        self._legd_t_desc_var     = tk.StringVar()
+        self._legd_t_status_var   = tk.StringVar(value="Enter hours and description.")
+
+        z1 = tk.LabelFrame(parent, text="Zone 1 | Time Entry",
+                           bg=_BG, fg=_LINE, font=("Helvetica", 10, "bold"))
+        z1.pack(fill="x", padx=8, pady=(0, 4))
+        fr = tk.Frame(z1, bg=_BG); fr.pack(fill="x", padx=8, pady=(6, 4))
+
+        date_col = self._leg_col(fr, "Date")
+        self._leg_entry(date_col, self._legd_t_date_var, width=12)
+        self._leg_datepick(date_col, self._legd_t_date_var)
+        self._leg_sep(fr)
+        self._leg_entry(self._leg_col(fr, "Hours"), self._legd_t_hours_var, width=8)
+        self._leg_sep(fr)
+        self._leg_entry(self._leg_col(fr, "Rate ($/hr)"), self._legd_t_rate_var, width=8)
+        self._leg_sep(fr)
+        self._leg_cb(self._leg_col(fr, "Billable"), self._legd_t_bill_var,
+                     ["Yes", "No"], width=6)
+        self._leg_sep(fr)
+        self._leg_entry(self._leg_col(fr, "Description"), self._legd_t_desc_var, width=28)
+
+        self._leg_crud_bar(z1, self._legd_t_save, "_legd_t_del_btn",
+                           self._legd_t_clear, self._legd_t_status_var)
+        self._legd_t_del_btn.config(command=self._legd_t_delete)
+
+        z3 = tk.LabelFrame(parent, text="Zone 3 | Time Entries",
+                           bg=_BG, fg=_LINE, font=("Helvetica", 10, "bold"))
+        z3.pack(fill="both", expand=True, padx=8, pady=(0, 6))
+        self._legd_t_tree = self._leg_treeview(
+            z3, "LegTime",
+            ("date","hours","rate","bill","total","desc"),
+            ("Date","Hours","Rate","Billable","Total","Description"),
+            (90, 60, 70, 70, 80, 200), "desc", self._legd_t_on_select)
+        self._legd_t_tree_map = {}
+        self._legd_t_refresh()
+
+    def _legd_t_save(self):
+        hours_s = self._legd_t_hours_var.get().strip()
+        rate_s  = self._legd_t_rate_var.get().strip()
+        if not hours_s:
+            self._legd_t_status_var.set("Enter hours."); return
+        try:
+            hours = float(hours_s)
+            rate  = float(rate_s or "0")
+        except ValueError:
+            self._legd_t_status_var.set("Hours and rate must be numbers."); return
+        owner = self.get_active_owner_user()
+        conn = None
+        try:
+            conn = self._db(); cur = conn.cursor()
+            vals = (self._legd_matter_id, owner,
+                    self._legd_t_date_var.get().strip(), hours, rate,
+                    self._legd_t_desc_var.get().strip(),
+                    self._legd_t_bill_var.get().strip())
+            if self._legd_edit_id is None:
+                cur.execute("INSERT INTO leg_time (matter_id,owner_user_id,entry_date,"
+                            "hours,rate,description,billable) VALUES (?,?,?,?,?,?,?)", vals)
+                self._legd_t_status_var.set(f"Added — {hours:.2f} hrs @ ${rate:.2f}")
+            else:
+                cur.execute("UPDATE leg_time SET entry_date=?,hours=?,rate=?,"
+                            "description=?,billable=? WHERE time_id=?",
+                            vals[2:] + (self._legd_edit_id,))
+                self._legd_t_status_var.set("Updated.")
+            conn.commit(); cur.close(); conn.close()
+        except Exception as e:
+            self.log_error(f"_legd_t_save: {e}")
+            try: conn.close()
+            except Exception: pass
+            self._legd_t_status_var.set("Save failed."); return
+        self._legd_t_clear(); self._legd_t_refresh()
+
+    def _legd_t_delete(self):
+        if self._legd_edit_id is None: return
+        if not messagebox.askyesno("Confirm", "Delete this time entry?"): return
+        conn = None
+        try:
+            conn = self._db(); cur = conn.cursor()
+            cur.execute("DELETE FROM leg_time WHERE time_id=?", (self._legd_edit_id,))
+            conn.commit(); cur.close(); conn.close()
+        except Exception as e:
+            self.log_error(f"_legd_t_delete: {e}")
+            try: conn.close()
+            except Exception: pass
+            return
+        self._legd_t_clear(); self._legd_t_refresh()
+
+    def _legd_t_clear(self):
+        self._legd_edit_id = None
+        self._legd_t_hours_var.set("")
+        self._legd_t_desc_var.set("")
+        self._legd_t_del_btn.config(state="disabled")
+
+    def _legd_t_on_select(self, _e=None):
+        sel = self._legd_t_tree.selection()
+        if not sel: return
+        tid = self._legd_t_tree_map.get(sel[0])
+        if tid is None: return
+        rows = self._leg_qrows(
+            "SELECT time_id,entry_date,hours,rate,description,billable "
+            "FROM leg_time WHERE time_id=?", (tid,))
+        if not rows: return
+        row = rows[0]
+        self._legd_edit_id = row[0]
+        self._legd_t_date_var.set(row[1] or "")
+        self._legd_t_hours_var.set(str(row[2]))
+        self._legd_t_rate_var.set(str(row[3]))
+        self._legd_t_desc_var.set(row[4] or "")
+        self._legd_t_bill_var.set(row[5] or "Yes")
+        self._legd_t_del_btn.config(state="normal")
+        self._legd_t_status_var.set("Loaded for editing.")
+
+    def _legd_t_refresh(self):
+        if not hasattr(self, "_legd_t_tree"): return
+        self._legd_t_tree_map = {}
+        self._legd_t_tree.delete(*self._legd_t_tree.get_children())
+        rows = self._leg_qrows(
+            "SELECT time_id,entry_date,hours,rate,billable,description "
+            "FROM leg_time WHERE matter_id=? ORDER BY entry_date DESC", (self._legd_matter_id,))
+        total_hrs = 0.0
+        for row in rows:
+            hrs = float(row[2] or 0)
+            rate = float(row[3] or 0)
+            total_hrs += hrs
+            iid = self._legd_t_tree.insert("","end",
+                values=(row[1] or "", f"{hrs:.2f}", f"${rate:.2f}",
+                        row[4] or "Yes", f"${hrs*rate:,.2f}", row[5] or ""))
+            self._legd_t_tree_map[iid] = row[0]
+        if rows:
+            self._legd_t_status_var.set(f"Total hours on matter: {total_hrs:.2f}")
+
+    # -------------------------------------------------- NOTES sub-view
+
+    def _legd_build_notes(self, parent):
+        self._legd_n_date_var   = tk.StringVar(value=datetime.now().strftime("%Y-%m-%d"))
+        self._legd_n_author_var = tk.StringVar(value=str(getattr(self, "session_user", "") or ""))
+        self._legd_n_body_var   = tk.StringVar()
+        self._legd_n_status_var = tk.StringVar(value="Enter a note.")
+
+        z1 = tk.LabelFrame(parent, text="Zone 1 | Note Entry",
+                           bg=_BG, fg=_LINE, font=("Helvetica", 10, "bold"))
+        z1.pack(fill="x", padx=8, pady=(0, 4))
+        fr = tk.Frame(z1, bg=_BG); fr.pack(fill="x", padx=8, pady=(6, 4))
+
+        date_col = self._leg_col(fr, "Date")
+        self._leg_entry(date_col, self._legd_n_date_var, width=12)
+        self._leg_datepick(date_col, self._legd_n_date_var)
+        self._leg_sep(fr)
+        self._leg_entry(self._leg_col(fr, "Author"), self._legd_n_author_var, width=16)
+        self._leg_sep(fr)
+        note_col = self._leg_col(fr, "Note")
+        note_entry = self._leg_entry(note_col, self._legd_n_body_var, width=40)
+
+        self._leg_crud_bar(z1, self._legd_n_save, "_legd_n_del_btn",
+                           self._legd_n_clear, self._legd_n_status_var)
+        self._legd_n_del_btn.config(command=self._legd_n_delete)
+
+        self.bind_enter_navigation([note_entry], on_submit=self._legd_n_save)
+
+        z3 = tk.LabelFrame(parent, text="Zone 3 | Notes",
+                           bg=_BG, fg=_LINE, font=("Helvetica", 10, "bold"))
+        z3.pack(fill="both", expand=True, padx=8, pady=(0, 6))
+        self._legd_n_tree = self._leg_treeview(
+            z3, "LegNotes",
+            ("date","author","note"),
+            ("Date","Author","Note"),
+            (90, 120, 400), "note", self._legd_n_on_select)
+        self._legd_n_tree_map = {}
+        self._legd_n_refresh()
+
+    def _legd_n_save(self):
+        note_body = self._legd_n_body_var.get().strip()
+        if not note_body:
+            self._legd_n_status_var.set("Note body is required."); return
+        owner = self.get_active_owner_user()
+        conn = None
+        try:
+            conn = self._db(); cur = conn.cursor()
+            vals = (self._legd_matter_id, owner,
+                    self._legd_n_date_var.get().strip(),
+                    self._legd_n_author_var.get().strip(),
+                    note_body)
+            if self._legd_edit_id is None:
+                cur.execute("INSERT INTO leg_notes (matter_id,owner_user_id,note_date,"
+                            "author,note_body) VALUES (?,?,?,?,?)", vals)
+                self._legd_n_status_var.set("Note added.")
+            else:
+                cur.execute("UPDATE leg_notes SET note_date=?,author=?,note_body=? "
+                            "WHERE note_id=?",
+                            vals[2:] + (self._legd_edit_id,))
+                self._legd_n_status_var.set("Note updated.")
+            conn.commit(); cur.close(); conn.close()
+        except Exception as e:
+            self.log_error(f"_legd_n_save: {e}")
+            try: conn.close()
+            except Exception: pass
+            self._legd_n_status_var.set("Save failed."); return
+        self._legd_n_clear(); self._legd_n_refresh()
+
+    def _legd_n_delete(self):
+        if self._legd_edit_id is None: return
+        if not messagebox.askyesno("Confirm", "Delete this note?"): return
+        conn = None
+        try:
+            conn = self._db(); cur = conn.cursor()
+            cur.execute("DELETE FROM leg_notes WHERE note_id=?", (self._legd_edit_id,))
+            conn.commit(); cur.close(); conn.close()
+        except Exception as e:
+            self.log_error(f"_legd_n_delete: {e}")
+            try: conn.close()
+            except Exception: pass
+            return
+        self._legd_n_clear(); self._legd_n_refresh()
+
+    def _legd_n_clear(self):
+        self._legd_edit_id = None
+        self._legd_n_body_var.set("")
+        self._legd_n_del_btn.config(state="disabled")
+
+    def _legd_n_on_select(self, _e=None):
+        sel = self._legd_n_tree.selection()
+        if not sel: return
+        nid = self._legd_n_tree_map.get(sel[0])
+        if nid is None: return
+        rows = self._leg_qrows(
+            "SELECT note_id,note_date,author,note_body FROM leg_notes WHERE note_id=?", (nid,))
+        if not rows: return
+        row = rows[0]
+        self._legd_edit_id = row[0]
+        self._legd_n_date_var.set(row[1] or "")
+        self._legd_n_author_var.set(row[2] or "")
+        self._legd_n_body_var.set(row[3] or "")
+        self._legd_n_del_btn.config(state="normal")
+        self._legd_n_status_var.set("Loaded for editing.")
+
+    def _legd_n_refresh(self):
+        if not hasattr(self, "_legd_n_tree"): return
+        self._legd_n_tree_map = {}
+        self._legd_n_tree.delete(*self._legd_n_tree.get_children())
+        rows = self._leg_qrows(
+            "SELECT note_id,note_date,author,note_body "
+            "FROM leg_notes WHERE matter_id=? ORDER BY note_date DESC,note_id DESC",
+            (self._legd_matter_id,))
+        for row in rows:
+            body_preview = (row[3] or "")[:80]
+            iid = self._legd_n_tree.insert("","end",
+                values=(row[1] or "", row[2] or "", body_preview))
+            self._legd_n_tree_map[iid] = row[0]
