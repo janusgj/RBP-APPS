@@ -8871,6 +8871,8 @@ class JAIE_Master_System:
         self.quick_title_var = tk.StringVar()
         tk.Entry(subject_frame, textvariable=self.quick_title_var, bg="white", fg="black", width=18).pack(side="left")
 
+        self.build_scheduler_matter_panel(zone1_frame)
+
         desc_frame = tk.Frame(zone1_frame, bg="#0a1220")
         desc_frame.pack(fill="x", expand=False, padx=10, pady=2)
         tk.Label(desc_frame, text="Notes:", bg="#0a1220", fg="#9bd1ff", font=("Helvetica", 10)).pack(anchor="w")
@@ -9104,6 +9106,8 @@ class JAIE_Master_System:
             conn.commit()
             cursor.close()
             conn.close()
+
+            self.on_scheduler_appointment_saved(planning_item_id)
 
             self.quick_title_var.set("")
             self.quick_desc_text.delete("1.0", "end")
@@ -11340,6 +11344,15 @@ class JAIE_Master_System:
         """Hook for slices to add buttons to the command center bottom bar.
         Return list of (label, command, bg_color)."""
         return []
+
+    def build_scheduler_matter_panel(self, parent):
+        """Hook for slices to inject a Matter selector into the scheduler form."""
+        pass
+
+    def on_scheduler_appointment_saved(self, planning_item_id):
+        """Hook called after a planning item is committed — slices use this to
+        save cross-reference records (e.g., matter-to-appointment links)."""
+        _ = planning_item_id
 
     def _sanitize_machine_name(self, value):
         return str(value or "").strip().lower().replace(" ", "_")

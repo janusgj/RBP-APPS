@@ -125,6 +125,13 @@ class LegalSlice:
                 note_body     TEXT NOT NULL DEFAULT '',
                 FOREIGN KEY (matter_id) REFERENCES leg_matters(matter_id)
             );
+            CREATE TABLE IF NOT EXISTS leg_matter_appointments (
+                id             INTEGER PRIMARY KEY AUTOINCREMENT,
+                matter_id      INTEGER NOT NULL,
+                planning_item_id INTEGER NOT NULL,
+                FOREIGN KEY (matter_id)        REFERENCES leg_matters(matter_id),
+                UNIQUE (matter_id, planning_item_id)
+            );
             CREATE TABLE IF NOT EXISTS leg_tasks (
                 task_id            INTEGER PRIMARY KEY AUTOINCREMENT,
                 matter_id          INTEGER NOT NULL,
@@ -416,7 +423,8 @@ class LegalSlice:
         conn = None
         try:
             conn = self._db(); cur = conn.cursor()
-            for tbl in ("leg_matter_parties","leg_events","leg_documents","leg_time","leg_notes","leg_tasks"):
+            for tbl in ("leg_matter_parties","leg_events","leg_documents","leg_time",
+                        "leg_notes","leg_tasks","leg_matter_appointments"):
                 cur.execute(f"DELETE FROM {tbl} WHERE matter_id=?", (self._leg_edit_id,))
             cur.execute("DELETE FROM leg_matters WHERE matter_id=? AND owner_user_id=?",
                         (self._leg_edit_id, self.get_active_owner_user()))
@@ -1380,3 +1388,68 @@ class LegalSlice:
                 values=(row[1], row[2] or "", row[3] or "", row[4] or "",
                         row[5] or "", row[6] or ""))
             self._legd_tk_tree_map[iid] = row[0]
+
+    # ============================================ scheduler matter hooks
+
+    def build_scheduler_matter_panel(self, parent):
+        """Inject a Matter selector row into the appointment scheduler form."""
+        self._leg_ensure_schema()
+        owner = self.get_active_owner_user()
+        matters = self._leg_qrows(
+            "SELECT m.matter_id, m.matter_number, COALESCE(t.type_name,''), "
+            "COALESCE(p.name,'—') "
+            "FROM leg_matters m "
+            "LEFT JOIN q_case_types t  ON t.type_id=m.type_id "
+            "LEFT JOIN peo p           ON p.peo_id=m.peo_id "
+            "WHERE m.owner_user_id=? AND m.status_id NOT IN ("
+            "  SELECT status_id FROM q_case_status WHERE status_name IN ('Closed','On Hold')"
+            ") ORDER BY m.matter_number COLLATE NOCASE",
+            (owner,),
+        )
+        self._sched_matter_map = {}
+        labels = []
+        for mid, mnum, mtype, client in matters:
+            label = f"{mnum} — {mtype} | {client}"
+            labels.append(label)
+            self._sched_matter_map[label] = mid
+
+        self._sched_matter_var = tk.StringVar(value="")
+        row = tk.Frame(parent, bg="#0a1220")
+        row.pack(fill="x", padx=10, pady=2)
+        import tkinter.ttk as _ttk
+        tk.Label(row, text="Matter:", bg="#0a1220", fg="#9bd1ff",
+                 font=("Helvetica", 10)).pack(side="left", padx=(0, 4))
+        cb = _ttk.Combobox(row, textvariable=self._sched_matter_var,
+                           values=labels, state="readonly", width=36,
+                           foreground="black")
+        cb.pack(side="left")
+        if labels:
+            cb.set("")  # blank until user picks
+
+    def on_scheduler_appointment_saved(self, planning_item_id):
+        """Link the saved appointment to the selected matter."""
+        if not planning_item_id:
+            return
+        matter_label = str(getattr(self, "_sched_matter_var",
+                                   __import__("tkinter").StringVar()).get() or "").strip()
+        matter_id = getattr(self, "_sched_matter_map", {}).get(matter_label)
+        if not matter_id:
+            return
+        conn = None
+        try:
+            conn = self._db()
+            cur  = conn.cursor()
+            cur.execute(
+                "INSERT OR IGNORE INTO leg_matter_appointments "
+                "(matter_id, planning_item_id) VALUES (?,?)",
+                (matter_id, planning_item_id),
+            )
+            conn.commit()
+            cur.close()
+            conn.close()
+            # Reset selector for next entry
+            self._sched_matter_var.set("")
+        except Exception as e:
+            self.log_error(f"on_scheduler_appointment_saved: {e}")
+            try: conn.close()
+            except Exception: pass
