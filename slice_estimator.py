@@ -28,7 +28,29 @@ class EstimatorSlice:
     # --------------------------------------------------------- nav hook
 
     def get_extra_nav_actions(self):
-        return [("ESTIMATE", self.show_estimator_screen, "#6c3483", "#8e44ad")]
+        # Do not inject into the crowded header nav — use command center instead.
+        return []
+
+    def get_command_center_slice_buttons(self):
+        return [("ESTIMATE", self.show_estimator_screen, "#6c3483")]
+
+    # ------------------------------------------------- combobox style helper
+
+    def _est_apply_cb_style(self):
+        """Force combobox field and button area to be white/black on any TTK theme."""
+        s = ttk.Style()
+        s.configure("Estimator.TCombobox",
+                    foreground="black",
+                    background="white",
+                    fieldbackground="white",
+                    arrowcolor="#1f5f8b",
+                    selectforeground="black",
+                    selectbackground="#cce0ff",
+                    padding=(2, 2))
+        s.map("Estimator.TCombobox",
+              foreground=[("readonly", "black"), ("disabled", "#888"), ("!disabled", "black")],
+              fieldbackground=[("readonly", "white"), ("disabled", "#e0e0e0"), ("!disabled", "white")],
+              background=[("readonly", "white"), ("active", "#f0f8ff"), ("!disabled", "white")])
 
     # ------------------------------------------------------------------ schema
 
@@ -93,6 +115,7 @@ class EstimatorSlice:
             return
         self.current_screen_id = "ESTIMATOR"
         self._est_ensure_schema()
+        self._est_apply_cb_style()
 
         # Instance state for this screen — no __init__ override needed.
         self._est_edit_id      = None          # est_id being edited, or None for new
@@ -155,6 +178,7 @@ class EstimatorSlice:
             values=trade_names,
             state="readonly",
             width=14,
+            style="Estimator.TCombobox",
         )
         trade_cb.pack(anchor="w")
         tk.Label(trade_col, textvariable=self._est_unit_hint,
@@ -188,6 +212,7 @@ class EstimatorSlice:
             values=_SEVERITY_OPTIONS,
             state="readonly",
             width=10,
+            style="Estimator.TCombobox",
         ).pack(anchor="w")
         self._est_severity_var.trace_add("write", lambda *_: self._est_recalculate())
 
@@ -224,6 +249,11 @@ class EstimatorSlice:
 
         tk.Label(crud, textvariable=self._est_status_var,
                  bg=_BG, fg="#aab7c4", font=("Helvetica", 9)).pack(side="left", padx=(16, 0))
+
+        tk.Button(
+            crud, text="TRADES", command=self.show_trades_screen,
+            bg="#17618a", **{k: v for k, v in _BTN.items() if k not in ("bg",)},
+        ).pack(side="right")
 
         self.bind_enter_navigation(
             [addr_entry, units_entry],
@@ -362,6 +392,10 @@ class EstimatorSlice:
             conn.close()
         except Exception as e:
             self.log_error(f"_est_save: {e}")
+            try:
+                conn.close()
+            except Exception:
+                pass
             self._est_status_var.set("Save failed — see log.")
             return
 
@@ -385,6 +419,10 @@ class EstimatorSlice:
             conn.close()
         except Exception as e:
             self.log_error(f"_est_delete: {e}")
+            try:
+                conn.close()
+            except Exception:
+                pass
             self._est_status_var.set("Delete failed — see log.")
             return
         self._est_clear_form()
@@ -464,3 +502,308 @@ class EstimatorSlice:
                 values=(trade, address, units, severity, f"${total:,.2f}"),
             )
             self._est_tree_map[iid] = est_id
+
+    # ============================================================ trades screen
+
+    def show_trades_screen(self):
+        if not self.prepare_screen():
+            return
+        self.current_screen_id = "ESTIMATOR_TRADES"
+        self._est_ensure_schema()
+
+        self._trd_edit_id   = None
+        self._trd_tree_map  = {}
+        self._trd_name_var  = tk.StringVar()
+        self._trd_unit_var  = tk.StringVar()
+        self._trd_rate_var  = tk.StringVar()
+        self._trd_status_var = tk.StringVar(value="Select a trade to edit, or enter a new one.")
+
+        shell = tk.Frame(self.root, bg=_BG)
+        shell.pack(expand=True, fill="both")
+
+        self.build_standard_action_header(
+            shell,
+            title_text="TRADES",
+            show_return=True,
+            show_logout=True,
+        )
+
+        # ── back strip ──────────────────────────────────────────────────────
+        back_strip = tk.Frame(shell, bg=_BG)
+        back_strip.pack(fill="x", padx=16, pady=(0, 4))
+        tk.Button(
+            back_strip, text="← BACK TO ESTIMATES",
+            command=self.show_estimator_screen,
+            bg="#2c3e50", **{k: v for k, v in _BTN.items() if k not in ("bg",)},
+        ).pack(side="left")
+
+        # ── Zone 1: input form ──────────────────────────────────────────────
+        z1 = tk.LabelFrame(
+            shell,
+            text="Zone 1 | Trade Entry",
+            bg=_BG, fg=_LINE,
+            font=("Helvetica", 11, "bold"),
+            highlightthickness=1,
+            highlightbackground=_LINE,
+        )
+        z1.pack(fill="x", padx=16, pady=(0, 6))
+
+        fields_row = tk.Frame(z1, bg=_BG)
+        fields_row.pack(fill="x", padx=10, pady=(8, 4))
+
+        def _col(label):
+            c = tk.Frame(fields_row, bg=_BG)
+            c.pack(side="left", padx=(0, 10), anchor="n")
+            tk.Label(c, text=label, bg=_BG, fg=_LBL_FG, font=_LBL_FONT).pack(anchor="w")
+            return c
+
+        def _sep():
+            tk.Frame(fields_row, bg=_LINE, width=1).pack(side="left", fill="y", padx=(0, 10))
+
+        name_col = _col("Trade Name")
+        name_entry = tk.Entry(name_col, textvariable=self._trd_name_var,
+                              width=18, bg="white", fg="#1a3a1a", font=_VAL_FONT)
+        name_entry.pack(anchor="w")
+
+        _sep()
+
+        unit_col = _col("Unit Label")
+        unit_entry = tk.Entry(unit_col, textvariable=self._trd_unit_var,
+                              width=12, bg="white", fg="#1a3a1a", font=_VAL_FONT)
+        unit_entry.pack(anchor="w")
+        tk.Label(unit_col, text="e.g. Squares, Sq Ft, Fix/Hr",
+                 bg=_BG, fg="#7fb3d3", font=_LBL_FONT).pack(anchor="w")
+
+        _sep()
+
+        rate_col = _col("Base Rate ($)")
+        rate_entry = tk.Entry(rate_col, textvariable=self._trd_rate_var,
+                              width=10, bg="white", fg="#1a3a1a", font=_VAL_FONT)
+        rate_entry.pack(anchor="w")
+        tk.Label(rate_col, text="per unit, before severity",
+                 bg=_BG, fg="#7fb3d3", font=_LBL_FONT).pack(anchor="w")
+
+        # ── CRUD bar ────────────────────────────────────────────────────────
+        crud = tk.Frame(z1, bg=_BG)
+        crud.pack(fill="x", padx=10, pady=(0, 8))
+
+        tk.Button(
+            crud, text="SAVE", command=self._trd_save,
+            bg="#1e8449", **{k: v for k, v in _BTN.items() if k not in ("bg",)},
+        ).pack(side="left", padx=(0, 6))
+
+        self._trd_del_btn = tk.Button(
+            crud, text="DELETE", command=self._trd_delete,
+            bg="#95a5a6", fg="#2f2f2f",
+            relief="flat", font=_BTN["font"], padx=10, pady=4,
+            state="disabled",
+        )
+        self._trd_del_btn.pack(side="left", padx=(0, 6))
+
+        tk.Button(
+            crud, text="CLEAR", command=self._trd_clear_form,
+            bg="#566573", **{k: v for k, v in _BTN.items() if k not in ("bg",)},
+        ).pack(side="left")
+
+        tk.Label(crud, textvariable=self._trd_status_var,
+                 bg=_BG, fg="#aab7c4", font=("Helvetica", 9)).pack(side="left", padx=(16, 0))
+
+        self.bind_enter_navigation(
+            [name_entry, unit_entry, rate_entry],
+            on_submit=self._trd_save,
+        )
+
+        # ── Zone 3: existing trades ─────────────────────────────────────────
+        z3 = tk.LabelFrame(
+            shell,
+            text="Zone 3 | Existing Trades",
+            bg=_BG, fg=_LINE,
+            font=("Helvetica", 11, "bold"),
+        )
+        z3.pack(fill="both", expand=True, padx=16, pady=(0, 10))
+
+        cols     = ("name", "unit", "rate")
+        heads    = ("Trade Name", "Unit Label", "Base Rate ($)")
+        widths   = (200, 150, 120)
+
+        tree_wrap = tk.Frame(z3, bg=_BG)
+        tree_wrap.pack(fill="both", expand=True, padx=8, pady=6)
+
+        self._trd_tree = ttk.Treeview(
+            tree_wrap, columns=cols, show="headings",
+            selectmode="browse", style="Est.Treeview",
+        )
+        for col, head, width in zip(cols, heads, widths):
+            self._trd_tree.heading(col, text=head)
+            self._trd_tree.column(col, width=width, minwidth=60, stretch=(col == "name"))
+        self._trd_tree.pack(side="left", fill="both", expand=True)
+        self._trd_tree.bind("<<TreeviewSelect>>", self._trd_on_select)
+
+        vsb = ttk.Scrollbar(tree_wrap, orient="vertical", command=self._trd_tree.yview)
+        vsb.pack(side="right", fill="y")
+        self._trd_tree.configure(yscrollcommand=vsb.set)
+
+        self._trd_refresh_tree()
+
+    # -------------------------------------------------- trades helpers / CRUD
+
+    def _trd_save(self):
+        name = self._trd_name_var.get().strip()
+        unit = self._trd_unit_var.get().strip()
+        rate_s = self._trd_rate_var.get().strip()
+
+        if not name:
+            self._trd_status_var.set("Trade name is required.")
+            return
+        if not unit:
+            self._trd_status_var.set("Unit label is required.")
+            return
+        try:
+            rate = float(rate_s)
+            if rate <= 0:
+                raise ValueError
+        except ValueError:
+            self._trd_status_var.set("Enter a positive base rate.")
+            return
+
+        try:
+            conn = self._db()
+            cur  = conn.cursor()
+            if self._trd_edit_id is None:
+                cur.execute(
+                    "INSERT INTO q_trades (trade_name, unit_label, base_rate) VALUES (?,?,?)",
+                    (name, unit, rate),
+                )
+                self._trd_status_var.set(f"Trade '{name}' added.")
+            else:
+                cur.execute(
+                    "UPDATE q_trades SET trade_name=?, unit_label=?, base_rate=? WHERE trade_id=?",
+                    (name, unit, rate, self._trd_edit_id),
+                )
+                self._trd_status_var.set(f"Trade '{name}' updated.")
+            conn.commit()
+            cur.close()
+            conn.close()
+        except Exception as e:
+            self.log_error(f"_trd_save: {e}")
+            try:
+                conn.close()
+            except Exception:
+                pass
+            if "UNIQUE" in str(e).upper():
+                self._trd_status_var.set(f"'{name}' already exists.")
+            else:
+                self._trd_status_var.set("Save failed — see log.")
+            return
+
+        self._trd_clear_form()
+        self._trd_refresh_tree()
+
+    def _trd_delete(self):
+        if self._trd_edit_id is None:
+            return
+        # Block deletion if estimates reference this trade.
+        try:
+            conn = self._db()
+            cur  = conn.cursor()
+            count = cur.execute(
+                "SELECT COUNT(*) FROM est_estimates WHERE trade_id=?",
+                (self._trd_edit_id,),
+            ).fetchone()[0]
+            cur.close()
+            conn.close()
+        except Exception as e:
+            self.log_error(f"_trd_delete check: {e}")
+            return
+
+        if count > 0:
+            messagebox.showwarning(
+                "Cannot Delete",
+                f"This trade has {count} estimate(s) on record.\n"
+                "Delete or reassign those estimates first.",
+            )
+            return
+
+        name = self._trd_name_var.get().strip()
+        if not messagebox.askyesno("Confirm Delete", f"Delete trade '{name}'?"):
+            return
+
+        try:
+            conn = self._db()
+            cur  = conn.cursor()
+            cur.execute("DELETE FROM q_trades WHERE trade_id=?", (self._trd_edit_id,))
+            conn.commit()
+            cur.close()
+            conn.close()
+        except Exception as e:
+            self.log_error(f"_trd_delete: {e}")
+            try:
+                conn.close()
+            except Exception:
+                pass
+            self._trd_status_var.set("Delete failed — see log.")
+            return
+
+        self._trd_clear_form()
+        self._trd_refresh_tree()
+
+    def _trd_clear_form(self):
+        self._trd_edit_id = None
+        self._trd_name_var.set("")
+        self._trd_unit_var.set("")
+        self._trd_rate_var.set("")
+        self._trd_del_btn.config(state="disabled")
+        if hasattr(self, "_trd_tree"):
+            for iid in self._trd_tree.selection():
+                self._trd_tree.selection_remove(iid)
+
+    def _trd_on_select(self, _event=None):
+        sel = self._trd_tree.selection()
+        if not sel:
+            return
+        trade_id = self._trd_tree_map.get(sel[0])
+        if trade_id is None:
+            return
+        try:
+            conn = self._db()
+            cur  = conn.cursor()
+            row  = cur.execute(
+                "SELECT trade_id, trade_name, unit_label, base_rate FROM q_trades WHERE trade_id=?",
+                (trade_id,),
+            ).fetchone()
+            cur.close()
+            conn.close()
+        except Exception as e:
+            self.log_error(f"_trd_on_select: {e}")
+            return
+        if not row:
+            return
+        self._trd_edit_id = row[0]
+        self._trd_name_var.set(row[1])
+        self._trd_unit_var.set(row[2])
+        self._trd_rate_var.set(str(row[3]))
+        self._trd_del_btn.config(state="normal")
+        self._trd_status_var.set("Loaded for editing — Save to update.")
+
+    def _trd_refresh_tree(self):
+        if not hasattr(self, "_trd_tree"):
+            return
+        self._trd_tree.delete(*self._trd_tree.get_children())
+        self._trd_tree_map.clear()
+        try:
+            conn = self._db()
+            cur  = conn.cursor()
+            rows = cur.execute(
+                "SELECT trade_id, trade_name, unit_label, base_rate FROM q_trades ORDER BY trade_name"
+            ).fetchall()
+            cur.close()
+            conn.close()
+        except Exception as e:
+            self.log_error(f"_trd_refresh_tree: {e}")
+            return
+        for trade_id, name, unit, rate in rows:
+            iid = self._trd_tree.insert(
+                "", "end",
+                values=(name, unit, f"{rate:,.2f}"),
+            )
+            self._trd_tree_map[iid] = trade_id

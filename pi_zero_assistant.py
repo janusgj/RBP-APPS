@@ -9000,6 +9000,12 @@ class JAIE_Master_System:
             bottom, text="RECORD MAINTENANCE", command=self.show_record_maintenance,
             bg="#1f5f8b", fg="white", relief="flat", font=("Helvetica", 10, "bold"), padx=12, pady=5
         ).pack(side="left", padx=(0, 6))
+        for label, cmd, bg in self.get_command_center_slice_buttons():
+            tk.Button(
+                bottom, text=label, command=cmd,
+                bg=bg, fg="white", relief="flat",
+                font=("Helvetica", 10, "bold"), padx=12, pady=5,
+            ).pack(side="left", padx=(0, 6))
         tk.Button(
             bottom, text="LOGOUT", command=self.logout,
             bg="#c0392b", fg="white", relief="flat", font=("Helvetica", 10, "bold"), padx=12, pady=5
@@ -11328,6 +11334,11 @@ class JAIE_Master_System:
     def get_extra_nav_actions(self):
         """Hook for slices to inject additional header nav buttons.
         Return list of (label, command, bg_color, hover_color)."""
+        return []
+
+    def get_command_center_slice_buttons(self):
+        """Hook for slices to add buttons to the command center bottom bar.
+        Return list of (label, command, bg_color)."""
         return []
 
     def _sanitize_machine_name(self, value):
