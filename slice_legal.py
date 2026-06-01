@@ -132,6 +132,10 @@ class LegalSlice:
                 FOREIGN KEY (matter_id)        REFERENCES leg_matters(matter_id),
                 UNIQUE (matter_id, planning_item_id)
             );
+            CREATE TABLE IF NOT EXISTS q_note_types (
+                note_type_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                type_name    TEXT NOT NULL UNIQUE
+            );
             CREATE TABLE IF NOT EXISTS leg_tasks (
                 task_id            INTEGER PRIMARY KEY AUTOINCREMENT,
                 matter_id          INTEGER NOT NULL,
@@ -145,6 +149,13 @@ class LegalSlice:
                 FOREIGN KEY (assigned_to_peo_id) REFERENCES peo(peo_id)
             );
         """)
+        # Migration: add note_type_id to leg_notes if not present
+        try:
+            cur.execute("ALTER TABLE leg_notes ADD COLUMN note_type_id INTEGER")
+            conn.commit()
+        except Exception:
+            pass  # column already exists
+
         _seed = [
             ("q_case_types",  "type_name",  ["Criminal","Civil","Family","Corporate","Real Estate"]),
             ("q_case_status",  "status_name",["Open","Pending","Closed","On Hold"]),
@@ -152,8 +163,17 @@ class LegalSlice:
                                               "Co-Counsel","Expert Witness","Judge","Witness"]),
             ("q_event_types",  "type_name",  ["Court Hearing","Deposition","Filing Deadline",
                                               "Statute of Limitations","Meeting","Other"]),
-            ("q_doc_types",    "type_name",  ["Filing","Contract","Evidence",
-                                              "Correspondence","Court Order","Other"]),
+            ("q_doc_types",    "type_name",  [
+                "Pleading", "Discovery", "Filing", "Contract", "Evidence",
+                "Correspondence", "Court Order", "Settlement",
+                "Retainer/Fee Agreement", "Medical Records",
+                "Financial Records", "Witness Statement", "Expert Report", "Other",
+            ]),
+            ("q_note_types",   "type_name",  [
+                "Attorney Work Product", "Client Communication",
+                "Court Notes", "Opposing Counsel Notes",
+                "Research Notes", "Billing Narrative", "General",
+            ]),
         ]
         for table, col, values in _seed:
             for v in values:
@@ -1103,15 +1123,25 @@ class LegalSlice:
     # -------------------------------------------------- NOTES sub-view
 
     def _legd_build_notes(self, parent):
+        self._legd_n_type_var   = tk.StringVar(value="General")
         self._legd_n_date_var   = tk.StringVar(value=datetime.now().strftime("%Y-%m-%d"))
         self._legd_n_author_var = tk.StringVar(value=str(getattr(self, "session_user", "") or ""))
         self._legd_n_body_var   = tk.StringVar()
-        self._legd_n_status_var = tk.StringVar(value="Enter a note.")
+        self._legd_n_status_var = tk.StringVar(value="Select a note type to begin.")
+
+        note_types    = self._leg_qrows("SELECT note_type_id, type_name FROM q_note_types ORDER BY type_name")
+        self._legd_n_type_map = {r[1]: r[0] for r in note_types}
+        type_names    = [r[1] for r in note_types]
 
         z1 = tk.LabelFrame(parent, text="Zone 1 | Note Entry",
                            bg=_BG, fg=_LINE, font=("Helvetica", 10, "bold"))
         z1.pack(fill="x", padx=8, pady=(0, 4))
         fr = tk.Frame(z1, bg=_BG); fr.pack(fill="x", padx=8, pady=(6, 4))
+
+        # Note Type — first field per convention
+        self._leg_cb(self._leg_col(fr, "Note Type"), self._legd_n_type_var,
+                     type_names, width=20)
+        self._leg_sep(fr)
 
         date_col = self._leg_col(fr, "Date")
         self._leg_entry(date_col, self._legd_n_date_var, width=12)
@@ -1120,7 +1150,7 @@ class LegalSlice:
         self._leg_entry(self._leg_col(fr, "Author"), self._legd_n_author_var, width=16)
         self._leg_sep(fr)
         note_col = self._leg_col(fr, "Note")
-        note_entry = self._leg_entry(note_col, self._legd_n_body_var, width=40)
+        note_entry = self._leg_entry(note_col, self._legd_n_body_var, width=38)
 
         self._leg_crud_bar(z1, self._legd_n_save, "_legd_n_del_btn",
                            self._legd_n_clear, self._legd_n_status_var)
@@ -1133,16 +1163,18 @@ class LegalSlice:
         z3.pack(fill="both", expand=True, padx=8, pady=(0, 6))
         self._legd_n_tree = self._leg_treeview(
             z3, "LegNotes",
-            ("date","author","note"),
-            ("Date","Author","Note"),
-            (90, 120, 400), "note", self._legd_n_on_select)
+            ("type","date","author","note"),
+            ("Note Type","Date","Author","Note"),
+            (160, 90, 110, 320), "note", self._legd_n_on_select)
         self._legd_n_tree_map = {}
         self._legd_n_refresh()
 
     def _legd_n_save(self):
-        note_body = self._legd_n_body_var.get().strip()
+        note_body  = self._legd_n_body_var.get().strip()
+        type_name  = self._legd_n_type_var.get().strip()
         if not note_body:
             self._legd_n_status_var.set("Note body is required."); return
+        note_type_id = self._legd_n_type_map.get(type_name)
         owner = self.get_active_owner_user()
         conn = None
         try:
@@ -1150,14 +1182,14 @@ class LegalSlice:
             vals = (self._legd_matter_id, owner,
                     self._legd_n_date_var.get().strip(),
                     self._legd_n_author_var.get().strip(),
-                    note_body)
+                    note_body, note_type_id)
             if self._legd_edit_id is None:
                 cur.execute("INSERT INTO leg_notes (matter_id,owner_user_id,note_date,"
-                            "author,note_body) VALUES (?,?,?,?,?)", vals)
-                self._legd_n_status_var.set("Note added.")
+                            "author,note_body,note_type_id) VALUES (?,?,?,?,?,?)", vals)
+                self._legd_n_status_var.set(f"Note added — {type_name}.")
             else:
-                cur.execute("UPDATE leg_notes SET note_date=?,author=?,note_body=? "
-                            "WHERE note_id=?",
+                cur.execute("UPDATE leg_notes SET note_date=?,author=?,note_body=?,"
+                            "note_type_id=? WHERE note_id=?",
                             vals[2:] + (self._legd_edit_id,))
                 self._legd_n_status_var.set("Note updated.")
             conn.commit(); cur.close(); conn.close()
@@ -1185,6 +1217,7 @@ class LegalSlice:
 
     def _legd_n_clear(self):
         self._legd_edit_id = None
+        self._legd_n_type_var.set("General")
         self._legd_n_body_var.set("")
         self._legd_n_del_btn.config(state="disabled")
 
@@ -1194,13 +1227,18 @@ class LegalSlice:
         nid = self._legd_n_tree_map.get(sel[0])
         if nid is None: return
         rows = self._leg_qrows(
-            "SELECT note_id,note_date,author,note_body FROM leg_notes WHERE note_id=?", (nid,))
+            "SELECT n.note_id, n.note_date, n.author, n.note_body, "
+            "COALESCE(t.type_name,'General') "
+            "FROM leg_notes n "
+            "LEFT JOIN q_note_types t ON t.note_type_id=n.note_type_id "
+            "WHERE n.note_id=?", (nid,))
         if not rows: return
         row = rows[0]
         self._legd_edit_id = row[0]
         self._legd_n_date_var.set(row[1] or "")
         self._legd_n_author_var.set(row[2] or "")
         self._legd_n_body_var.set(row[3] or "")
+        if row[4]: self._legd_n_type_var.set(row[4])
         self._legd_n_del_btn.config(state="normal")
         self._legd_n_status_var.set("Loaded for editing.")
 
@@ -1209,13 +1247,16 @@ class LegalSlice:
         self._legd_n_tree_map = {}
         self._legd_n_tree.delete(*self._legd_n_tree.get_children())
         rows = self._leg_qrows(
-            "SELECT note_id,note_date,author,note_body "
-            "FROM leg_notes WHERE matter_id=? ORDER BY note_date DESC,note_id DESC",
+            "SELECT n.note_id, COALESCE(t.type_name,'General'), "
+            "n.note_date, n.author, n.note_body "
+            "FROM leg_notes n "
+            "LEFT JOIN q_note_types t ON t.note_type_id=n.note_type_id "
+            "WHERE n.matter_id=? ORDER BY n.note_date DESC, n.note_id DESC",
             (self._legd_matter_id,))
         for row in rows:
-            body_preview = (row[3] or "")[:80]
+            body_preview = (row[4] or "")[:80]
             iid = self._legd_n_tree.insert("","end",
-                values=(row[1] or "", row[2] or "", body_preview))
+                values=(row[1], row[2] or "", row[3] or "", body_preview))
             self._legd_n_tree_map[iid] = row[0]
 
     # -------------------------------------------------- TASKS sub-view
