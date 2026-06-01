@@ -1,4 +1,5 @@
 import math
+import calendar
 import tkinter as tk
 from tkinter import ttk, messagebox, simpledialog
 import sqlite3
@@ -14819,7 +14820,7 @@ class JAIE_Master_System:
                 field_container = tk.Frame(self.form_inner, bg=self.rm_panel_bg, relief='solid', bd=1, highlightthickness=1, highlightbackground=self.rm_line_color)
                 field_container.grid(row=row, column=col, padx=4, pady=2, sticky=('nw' if compact_layout else 'nsew'))
                 if compact_layout:
-                    field_container.configure(width=field_px_width)
+                    field_container.configure(width=field_px_width, height=50)
                     field_container.pack_propagate(False)
 
                 field_label = self.get_record_field_label(self.current_table, field)
