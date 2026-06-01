@@ -1,0 +1,16 @@
+{
+  "customer": "legal",
+  "enabled_blades": [
+    {
+      "id": "legal",
+      "module": "slice_legal",
+      "class": "LegalSlice",
+      "entrypoints": {
+        "feature_flags": ["legal"]
+      },
+      "db_requirements": {
+        "required_tables": ["q_case_types", "q_case_status", "leg_matters"]
+      }
+    }
+  ]
+}

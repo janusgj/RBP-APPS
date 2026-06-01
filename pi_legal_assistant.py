@@ -23,7 +23,7 @@ def _build_app_class():
         config_path = os.path.join(
             os.path.dirname(os.path.abspath(__file__)),
             "build_output",
-            "generated_build_config.json",
+            "legal_build_config.json",
         )
 
     config = {}

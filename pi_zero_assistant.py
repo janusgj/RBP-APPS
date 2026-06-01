@@ -11328,6 +11328,9 @@ class JAIE_Master_System:
     def show_estimator_screen(self):
         self.show_main_menu()
 
+    def show_legal_matters_screen(self):
+        self.show_main_menu()
+
     def get_extra_nav_actions(self):
         """Hook for slices to inject additional header nav buttons.
         Return list of (label, command, bg_color, hover_color)."""
