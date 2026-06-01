@@ -13762,6 +13762,7 @@ class JAIE_Master_System:
             ("People  (peo)", "peo", "#1a5f2a"),
             ("Places  (pla)", "pla", "#1a4a7a"),
             ("Things  (ite)", "ite", "#5b3f00"),
+            ("Jobs    (job)", "job", "#17618a"),
         ]
 
         def select_parent(parent_table):
