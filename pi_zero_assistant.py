@@ -180,16 +180,23 @@ class JAIE_Master_System:
         self.root.option_add("*Foreground", "#e0eaff")
         self.root.option_add("*highlightBackground", self.theme_green_line)
         self.root.option_add("*highlightColor", self.theme_green_line)
+        # Combobox dropdown list inherits *Foreground — override explicitly.
+        self.root.option_add("*TCombobox*Listbox.foreground", "black")
+        self.root.option_add("*TCombobox*Listbox.background", "white")
+        self.root.option_add("*TCombobox*Listbox.selectForeground", "white")
+        self.root.option_add("*TCombobox*Listbox.selectBackground", "#1f5f8b")
         # All data-entry widgets (Combobox, Entry) display black text on white.
         _input_style = ttk.Style()
         _input_style.configure("TCombobox",
                                foreground="black",
                                fieldbackground="white",
                                selectforeground="black",
-                               selectbackground="#cce0ff")
+                               selectbackground="#cce0ff",
+                               background="white")
         _input_style.map("TCombobox",
-                         foreground=[("readonly", "black"), ("disabled", "#555555")],
-                         fieldbackground=[("readonly", "white"), ("disabled", "#e0e0e0")])
+                         foreground=[("disabled", "#555555"), ("!disabled", "black")],
+                         fieldbackground=[("disabled", "#e0e0e0"), ("!disabled", "white")],
+                         background=[("disabled", "#e0e0e0"), ("!disabled", "white")])
         print('[DEBUG] Theme and options set')
 
     def init_twinkle_stars(self):
