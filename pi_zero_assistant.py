@@ -2859,6 +2859,7 @@ class JAIE_Master_System:
             ("Places", ["pla"]),
             ("Things", ["ite"]),
             ("Jobs", ["job"]),
+            ("Import Product Catalog (CSV)", ["__import_catalog_csv__"]),
             ("Combo Boxes (qualifiers)", ["qualifiers"]),
             ("Install FeatherPad + Browser (Optional)", ["__install_optional_apps__"]),
             ("Format Backup drive", ["__format_backup_drive__"]),
@@ -2895,6 +2896,10 @@ class JAIE_Master_System:
             if preferred_tables == ["__move_db__"]:
                 chooser.destroy()
                 self.create_move_db_task("MOVE DB")
+                return
+            if preferred_tables == ["__import_catalog_csv__"]:
+                chooser.destroy()
+                self.show_ite_csv_import_screen()
                 return
             chooser.destroy()
             # Build/refresh the RM UI first so table mappings are available.
@@ -11390,6 +11395,11 @@ class JAIE_Master_System:
         """Hook called after a table is fully loaded in Record Maintenance.
         Slices use this to show/hide context-specific buttons in zone4."""
         _ = table_name
+
+    def show_ite_csv_import_screen(self):
+        """Stub — overridden by slices that provide CSV import."""
+        messagebox.showinfo("Not Available",
+                            "CSV import is not enabled in this build.")
 
     def on_scheduler_appointment_saved(self, planning_item_id):
         """Hook called after a planning item is committed — slices use this to

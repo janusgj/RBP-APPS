@@ -1,6 +1,8 @@
 import tkinter as tk
-from tkinter import ttk, messagebox
+from tkinter import ttk, messagebox, filedialog
 from datetime import datetime
+import csv
+import os
 
 _SEVERITY_MULTIPLIERS = {"Minor": 1.0, "Moderate": 1.4, "Major": 1.8}
 _SEVERITY_OPTIONS = list(_SEVERITY_MULTIPLIERS.keys())
@@ -37,6 +39,322 @@ class EstimatorSlice:
     def get_record_zone4_extra_left_buttons(self):
         # Replaced by on_record_maintenance_table_opened for correct timing.
         return []
+
+    # ================================================= SW paint product seed
+
+    _SW_PRODUCTS = [
+        # (name, sku, unit, cost, price, description, type_qual, cat_qual)
+        # Interior
+        ("Emerald Interior Latex",          "K38W00051", "Gallon", "0.00", "89.99",
+         "Premium interior latex — scrubbable, stain resistant", "Paint", "Interior"),
+        ("Duration Home Interior",          "K35W00051", "Gallon", "0.00", "79.99",
+         "Lifetime guarantee, mildew resistant interior", "Paint", "Interior"),
+        ("SuperPaint Interior Latex",       "K11W00051", "Gallon", "0.00", "67.99",
+         "One-coat hide, durable interior finish", "Paint", "Interior"),
+        ("Cashmere Interior Latex",         "K95W00051", "Gallon", "0.00", "74.99",
+         "Smooth, velvet-like finish — touch-up friendly", "Paint", "Interior"),
+        ("Harmony Interior Latex",          "K62W00051", "Gallon", "0.00", "64.99",
+         "Zero-VOC, odor-eliminating interior", "Paint", "Interior"),
+        ("Ceiling Flat Latex",              "K40W00651", "Gallon", "0.00", "42.99",
+         "Ultra-flat ceiling paint, hides imperfections", "Paint", "Ceiling"),
+        # Exterior
+        ("Emerald Exterior Latex",          "K38E00051", "Gallon", "0.00", "89.99",
+         "Premium exterior, self-priming, fade resistant", "Paint", "Exterior"),
+        ("Duration Exterior",               "K35E00051", "Gallon", "0.00", "79.99",
+         "Lifetime guarantee exterior, flexible film", "Paint", "Exterior"),
+        ("SuperPaint Exterior Latex",       "K11E00051", "Gallon", "0.00", "64.99",
+         "All-purpose exterior, excellent coverage", "Paint", "Exterior"),
+        ("A-100 Exterior Latex",            "K09E00051", "Gallon", "0.00", "52.99",
+         "Value exterior, durable flat or satin finish", "Paint", "Exterior"),
+        # Primer
+        ("ProBlock All-Purpose Primer",     "K03W00001", "Gallon", "0.00", "44.99",
+         "Stain-blocking water-based primer", "Primer", "Interior"),
+        ("Premium Wall & Wood Primer",      "K06W00001", "Gallon", "0.00", "38.99",
+         "Fast dry, sandable wall/wood primer", "Primer", "Interior"),
+        ("Extreme Bond Primer",             "K55W00001", "Gallon", "0.00", "49.99",
+         "Adheres to hard-to-paint surfaces", "Primer", "Interior"),
+        ("Loxon Concrete/Masonry Primer",   "K13E00001", "Gallon", "0.00", "46.99",
+         "Deep penetrating masonry primer", "Primer", "Exterior"),
+        # Trim / Specialty
+        ("Emerald Urethane Trim Enamel",    "K38T00151", "Quart", "0.00", "42.99",
+         "Brush/roll trim enamel — cabinet/door grade", "Paint", "Trim"),
+        ("Porch & Floor Enamel",            "K42F00151", "Gallon", "0.00", "54.99",
+         "Hard-wearing latex for porch floors", "Paint", "Specialty"),
+        ("All Surface Enamel",              "K44W00151", "Quart", "0.00", "29.99",
+         "Metal, wood, masonry enamel", "Paint", "Specialty"),
+    ]
+
+    def _est_seed_sw_products(self):
+        """Seed SW paint product lines into the ite table (runs once per owner)."""
+        owner = self.get_active_owner_user()
+        conn = self._db()
+        cur  = conn.cursor()
+
+        # Check if already seeded (look for any ite row with our SKUs)
+        existing = {r[0] for r in cur.execute(
+            "SELECT sku FROM ite WHERE COALESCE(owner_user_id,'')=? AND sku IS NOT NULL",
+            (owner,)
+        ).fetchall()}
+
+        def _qual_id(parent, kind, text):
+            row = cur.execute(
+                "SELECT qualifier_id FROM qualifiers "
+                "WHERE parent_table=? AND qualifier_kind=? AND qualifier_text=?",
+                (parent, kind, text)
+            ).fetchone()
+            if row:
+                return row[0]
+            cur.execute(
+                "INSERT INTO qualifiers (parent_table,qualifier_kind,qualifier_text,"
+                "sort_order,is_active) VALUES (?,?,?,0,1)",
+                (parent, kind, text)
+            )
+            return cur.lastrowid
+
+        inserted = 0
+        for name, sku, unit, cost, price, desc, type_q, cat_q in self._SW_PRODUCTS:
+            if sku in existing:
+                continue
+            type_id = _qual_id("ite", "Type", type_q)
+            cat_id  = _qual_id("ite", "Category", cat_q)
+            cur.execute(
+                "INSERT INTO ite (owner_user_id,ite_type_id,ite_cat_id,name,"
+                "sku,unit,cost,price,description) VALUES (?,?,?,?,?,?,?,?,?)",
+                (owner, type_id, cat_id, name, sku, unit, cost, price, desc)
+            )
+            inserted += 1
+
+        conn.commit(); cur.close(); conn.close()
+        return inserted
+
+    # ================================================== CSV import screen
+
+    def show_ite_csv_import_screen(self):
+        """Import paint / product catalog from CSV into the ite (Things) table."""
+        if not self.prepare_screen():
+            return
+        self.current_screen_id = "ITE_CSV_IMPORT"
+
+        self._csv_file_var   = tk.StringVar(value="No file selected")
+        self._csv_status_var = tk.StringVar(value="Choose a CSV file to begin.")
+        self._csv_rows       = []   # list of dicts from parsed CSV
+        self._csv_col_map    = {}   # ite field -> csv header
+
+        _BG = "#070b17"; _LINE = "#1f5f8b"
+        _EBTN = dict(fg="white", relief="flat", font=("Helvetica", 9, "bold"),
+                     padx=10, pady=4, cursor="hand2", activeforeground="white")
+
+        shell = tk.Frame(self.root, bg=_BG)
+        shell.pack(expand=True, fill="both")
+        self.build_standard_action_header(shell, title_text="IMPORT PRODUCT CATALOG",
+                                          show_return=True, show_logout=True)
+
+        # ── File picker ────────────────────────────────────────────────────
+        fp = tk.LabelFrame(shell, text="Step 1 | Select CSV File",
+                           bg=_BG, fg=_LINE, font=("Helvetica", 10, "bold"))
+        fp.pack(fill="x", padx=16, pady=(0, 6))
+        fr = tk.Frame(fp, bg=_BG)
+        fr.pack(fill="x", padx=10, pady=8)
+        tk.Button(fr, text="BROWSE…", command=self._csv_browse,
+                  bg="#17618a", **_EBTN).pack(side="left", padx=(0, 10))
+        tk.Label(fr, textvariable=self._csv_file_var,
+                 bg=_BG, fg="#e0eaff", font=("Helvetica", 9),
+                 wraplength=700, anchor="w").pack(side="left")
+
+        # Expected format hint
+        hint = ('Expected columns (any order, header row required):\n'
+                '  name*, sku, unit, cost, price, description, type, category\n'
+                '  (* required)   Columns not recognised are ignored.')
+        tk.Label(fp, text=hint, bg=_BG, fg="#7fb3d3",
+                 font=("Helvetica", 8), justify="left", anchor="w").pack(
+            anchor="w", padx=10, pady=(0, 8))
+
+        # ── Column mapping ─────────────────────────────────────────────────
+        self._csv_map_frame = tk.LabelFrame(
+            shell, text="Step 2 | Column Mapping (auto-detected)",
+            bg=_BG, fg=_LINE, font=("Helvetica", 10, "bold"))
+        self._csv_map_frame.pack(fill="x", padx=16, pady=(0, 6))
+        tk.Label(self._csv_map_frame, text="Load a CSV file to see mapping.",
+                 bg=_BG, fg="#7fb3d3", font=("Helvetica", 9)).pack(
+            anchor="w", padx=10, pady=8)
+
+        # ── Preview + Import ───────────────────────────────────────────────
+        act = tk.Frame(shell, bg=_BG)
+        act.pack(fill="x", padx=16, pady=(0, 4))
+        self._csv_import_btn = tk.Button(
+            act, text="IMPORT ALL ROWS", command=self._csv_do_import,
+            bg="#1e8449", state="disabled", **_EBTN)
+        self._csv_import_btn.pack(side="left", padx=(0, 8))
+        tk.Button(act, text="SEED SW PRODUCTS", command=self._csv_seed_sw,
+                  bg="#6c3483", **_EBTN).pack(side="left", padx=(0, 8))
+        tk.Label(act, textvariable=self._csv_status_var,
+                 bg=_BG, fg="#27ae60", font=("Helvetica", 9)).pack(
+            side="left", padx=(8, 0))
+
+        # Preview tree
+        z3 = tk.LabelFrame(shell, text="Preview (first 20 rows)",
+                           bg=_BG, fg=_LINE, font=("Helvetica", 10, "bold"))
+        z3.pack(fill="both", expand=True, padx=16, pady=(0, 10))
+        self._csv_preview_tree = None
+        self._csv_z3 = z3
+
+    def _csv_browse(self):
+        path = filedialog.askopenfilename(
+            title="Select CSV file",
+            filetypes=[("CSV files","*.csv"), ("All files","*.*")]
+        )
+        if not path:
+            return
+        self._csv_file_var.set(path)
+        self._csv_load(path)
+
+    def _csv_load(self, path):
+        try:
+            with open(path, newline="", encoding="utf-8-sig") as f:
+                reader = csv.DictReader(f)
+                self._csv_rows = list(reader)
+                headers = reader.fieldnames or []
+        except Exception as e:
+            self._csv_status_var.set(f"Error reading file: {e}")
+            return
+
+        if not self._csv_rows:
+            self._csv_status_var.set("File is empty.")
+            return
+
+        # Auto-map headers → ite fields
+        _aliases = {
+            "name": ["name","product","product name","item","item name","paint"],
+            "sku":  ["sku","item no","item#","code","product code","number","sw#","sw number"],
+            "unit": ["unit","uom","measure"],
+            "cost": ["cost","wholesale","dealer cost"],
+            "price":["price","retail","list price","msrp"],
+            "description":["description","desc","notes","details"],
+            "type": ["type","product type","item type","paint type"],
+            "category":["category","cat","group","section","line"],
+        }
+        detected = {}
+        headers_lc = {h.strip().lower(): h for h in headers}
+        for field, aliases in _aliases.items():
+            for alias in aliases:
+                if alias in headers_lc:
+                    detected[field] = headers_lc[alias]
+                    break
+
+        self._csv_col_map = detected
+
+        # Rebuild mapping display
+        for w in self._csv_map_frame.winfo_children():
+            w.destroy()
+        mrow = tk.Frame(self._csv_map_frame, bg="#070b17")
+        mrow.pack(fill="x", padx=10, pady=6)
+        for field, col in detected.items():
+            tk.Label(mrow, text=f"{field} ← '{col}'",
+                     bg="#070b17", fg="#e0eaff",
+                     font=("Helvetica", 9)).pack(side="left", padx=(0, 14))
+        missing = [f for f in ("name",) if f not in detected]
+        if missing:
+            tk.Label(mrow, text=f"⚠ Required missing: {missing}",
+                     bg="#070b17", fg="#e74c3c",
+                     font=("Helvetica", 9, "bold")).pack(side="left")
+            self._csv_import_btn.config(state="disabled")
+        else:
+            self._csv_import_btn.config(state="normal")
+
+        # Build preview tree
+        if self._csv_preview_tree:
+            try: self._csv_preview_tree.destroy()
+            except Exception: pass
+
+        preview_cols = list(self._csv_rows[0].keys())[:8]
+        wrap = tk.Frame(self._csv_z3, bg="#070b17")
+        wrap.pack(fill="both", expand=True, padx=8, pady=6)
+
+        style = ttk.Style()
+        style.configure("CSV.Treeview", font=("Helvetica", 9), rowheight=20,
+                        background="#0e1726", foreground="#e0eaff",
+                        fieldbackground="#0e1726")
+        style.configure("CSV.Treeview.Heading",
+                        font=("Helvetica", 9, "bold"), foreground="#1f5f8b")
+
+        tree = ttk.Treeview(wrap, columns=preview_cols, show="headings",
+                            height=12, style="CSV.Treeview")
+        for col in preview_cols:
+            tree.heading(col, text=col)
+            tree.column(col, width=120, minwidth=60, stretch=True)
+        tree.pack(side="left", fill="both", expand=True)
+        vsb = ttk.Scrollbar(wrap, orient="vertical", command=tree.yview)
+        vsb.pack(side="right", fill="y")
+        tree.configure(yscrollcommand=vsb.set)
+
+        for row in self._csv_rows[:20]:
+            tree.insert("", "end",
+                        values=[str(row.get(c,""))[:40] for c in preview_cols])
+
+        self._csv_preview_tree = tree
+        self._csv_status_var.set(
+            f"Loaded {len(self._csv_rows)} rows — {len(detected)} columns mapped.")
+
+    def _csv_do_import(self):
+        if not self._csv_rows or "name" not in self._csv_col_map:
+            return
+        owner = self.get_active_owner_user()
+        conn = self._db(); cur = conn.cursor()
+
+        def _qual_id(kind, text):
+            if not text: return None
+            row = cur.execute(
+                "SELECT qualifier_id FROM qualifiers "
+                "WHERE parent_table='ite' AND qualifier_kind=? AND qualifier_text=?",
+                (kind, text)
+            ).fetchone()
+            if row: return row[0]
+            cur.execute(
+                "INSERT INTO qualifiers (parent_table,qualifier_kind,qualifier_text,"
+                "sort_order,is_active) VALUES ('ite',?,?,0,1)", (kind, text)
+            )
+            return cur.lastrowid
+
+        cm = self._csv_col_map
+        inserted = skipped = 0
+        for row in self._csv_rows:
+            name = str(row.get(cm.get("name",""), "") or "").strip()
+            if not name: skipped += 1; continue
+            sku  = str(row.get(cm.get("sku",""), "") or "").strip() or None
+            # Skip exact duplicates (same name + sku)
+            exists = cur.execute(
+                "SELECT 1 FROM ite WHERE owner_user_id=? AND name=? "
+                "AND COALESCE(sku,'')=COALESCE(?,'')",
+                (owner, name, sku)
+            ).fetchone()
+            if exists: skipped += 1; continue
+
+            type_id = _qual_id("Type",     str(row.get(cm.get("type",""),"") or "").strip() or None)
+            cat_id  = _qual_id("Category", str(row.get(cm.get("category",""),"") or "").strip() or None)
+            cur.execute(
+                "INSERT INTO ite (owner_user_id,ite_type_id,ite_cat_id,name,"
+                "sku,unit,cost,price,description) VALUES (?,?,?,?,?,?,?,?,?)",
+                (owner, type_id, cat_id, name, sku,
+                 str(row.get(cm.get("unit",""),"") or "").strip() or None,
+                 str(row.get(cm.get("cost",""),"") or "").strip() or None,
+                 str(row.get(cm.get("price",""),"") or "").strip() or None,
+                 str(row.get(cm.get("description",""),"") or "").strip() or None,
+                 )
+            )
+            inserted += 1
+
+        conn.commit(); cur.close(); conn.close()
+        self._csv_status_var.set(
+            f"Done — {inserted} imported, {skipped} skipped (duplicates/blank).")
+
+    def _csv_seed_sw(self):
+        n = self._est_seed_sw_products()
+        if n == 0:
+            self._csv_status_var.set(
+                "SW products already seeded — nothing new to add.")
+        else:
+            self._csv_status_var.set(
+                f"Seeded {n} Sherwin Williams product lines into Things.")
 
     def on_record_maintenance_table_opened(self, table_name):
         """Show ESTIMATE button in the CRUD bar when the job table is active."""
