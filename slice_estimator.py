@@ -34,6 +34,46 @@ class EstimatorSlice:
     def get_command_center_slice_buttons(self):
         return [("ESTIMATE", self.show_estimator_screen, "#6c3483")]
 
+    def get_record_zone4_extra_left_buttons(self):
+        """Show ESTIMATE button on the job record CRUD bar."""
+        if str(getattr(self, "current_table", "") or "").strip().lower() == "job":
+            return [{"text": "ESTIMATE", "command": self._open_estimator_from_job,
+                     "bg": "#6c3483"}]
+        return []
+
+    def _open_estimator_from_job(self):
+        """Navigate to the estimator, pre-filling address from the selected job's peo record."""
+        peo_id = None
+        address = ""
+        # Pull peo_id from the current form if a record is loaded
+        if self.current_record_index is not None and self.current_records:
+            try:
+                record = self.current_records[self.current_record_index]
+                cols = {c: i for i, c in enumerate(self.current_table_columns or [])}
+                peo_idx = cols.get("peo_id")
+                if peo_idx is not None:
+                    peo_id = record[peo_idx]
+            except Exception:
+                pass
+
+        if peo_id:
+            try:
+                conn = self._db()
+                row = conn.execute(
+                    "SELECT COALESCE(address,''), COALESCE(city,''), COALESCE(zip,'') "
+                    "FROM peo WHERE peo_id=?", (peo_id,)
+                ).fetchone()
+                conn.close()
+                if row:
+                    parts = [p.strip() for p in row if p.strip()]
+                    address = ", ".join(parts)
+            except Exception as e:
+                self.log_error(f"_open_estimator_from_job: {e}")
+
+        self.show_estimator_screen()
+        if address and hasattr(self, "_est_address_var"):
+            self._est_address_var.set(address)
+
     # ------------------------------------------------- combobox style helper
 
     def _est_apply_cb_style(self):

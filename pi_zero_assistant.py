@@ -11381,6 +11381,11 @@ class JAIE_Master_System:
         """Hook for slices to inject a Matter selector into the scheduler form."""
         pass
 
+    def get_record_zone4_extra_left_buttons(self):
+        """Hook for slices to add buttons to the record maintenance CRUD bar.
+        Return list of dicts with keys: text, command, bg, fg (optional)."""
+        return []
+
     def on_scheduler_appointment_saved(self, planning_item_id):
         """Hook called after a planning item is committed — slices use this to
         save cross-reference records (e.g., matter-to-appointment links)."""
@@ -13696,6 +13701,21 @@ class JAIE_Master_System:
         self.crud_buttons["RECORD"] = record_crud_buttons.get("SAVE")
         self.crud_buttons["DELETE"] = record_crud_buttons.get("DELETE")
         self.crud_buttons["NEXT"] = record_crud_buttons.get("NEXT")
+
+        for btn_cfg in self.get_record_zone4_extra_left_buttons():
+            tk.Button(
+                buttons_left,
+                text=btn_cfg.get("text", ""),
+                command=btn_cfg.get("command"),
+                bg=btn_cfg.get("bg", "#1f5f8b"),
+                fg=btn_cfg.get("fg", "white"),
+                relief="flat",
+                font=("Helvetica", 9, "bold"),
+                padx=10,
+                pady=4,
+                cursor="hand2",
+                activeforeground="white",
+            ).pack(side="left", padx=(6, 0))
 
         self.add_screen_help_buttons(
             buttons_left,
