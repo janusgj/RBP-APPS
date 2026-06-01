@@ -303,8 +303,8 @@ class EstimatorSlice:
         z3.pack(fill="both", expand=True, padx=16, pady=(0, 10))
 
         cols   = ("room","cht","sqft","doors","win","sash","base")
-        heads  = ("Room","Ceiling Ht","Sq Ft","Doors","Windows","Sash","Baseboards")
-        widths = (140, 80, 80, 60, 70, 60, 80)
+        heads  = ("Room","Ceiling Ht","Flr+Ceil Sq Ft","Doors","Windows","Sash","Baseboards")
+        widths = (140, 80, 110, 60, 70, 60, 80)
 
         tw = tk.Frame(z3, bg=_BG2)
         tw.pack(fill="both", expand=True, padx=8, pady=6)
@@ -491,7 +491,7 @@ class EstimatorSlice:
             self.log_error(f"_cest_refresh_rooms: {e}"); return
         for row in rows:
             rid, name, cht, ln, wd, doors, wins, sash, base = row
-            sqft = round(float(ln or 0) * float(wd or 0), 1)
+            sqft = round(2 * float(ln or 0) * float(wd or 0), 1)  # floor + ceiling
             iid = self._cest_tree.insert("", "end", values=(
                 name, f"{cht:.1f} ft", f"{sqft} sqft", doors, wins,
                 "Yes" if sash else "No", "Yes" if base else "No"
