@@ -69,6 +69,10 @@ class EstimatorSlice:
         conn = self._db()
         cur  = conn.cursor()
         cur.executescript("""
+            CREATE TABLE IF NOT EXISTS q_paint_types (
+                paint_id   INTEGER PRIMARY KEY AUTOINCREMENT,
+                type_name  TEXT NOT NULL UNIQUE
+            );
             CREATE TABLE IF NOT EXISTS est_construction (
                 est_id        INTEGER PRIMARY KEY AUTOINCREMENT,
                 job_id        INTEGER NOT NULL,
@@ -82,19 +86,35 @@ class EstimatorSlice:
                 FOREIGN KEY (job_id) REFERENCES job(job_id)
             );
             CREATE TABLE IF NOT EXISTS est_rooms (
-                room_id       INTEGER PRIMARY KEY AUTOINCREMENT,
-                est_id        INTEGER NOT NULL,
-                room_name     TEXT    NOT NULL DEFAULT '',
-                ceiling_ht    REAL    NOT NULL DEFAULT 8,
-                length        REAL    NOT NULL DEFAULT 0,
-                width         REAL    NOT NULL DEFAULT 0,
-                num_doors     INTEGER NOT NULL DEFAULT 0,
-                num_windows   INTEGER NOT NULL DEFAULT 0,
-                has_sash      INTEGER NOT NULL DEFAULT 0,
+                room_id        INTEGER PRIMARY KEY AUTOINCREMENT,
+                est_id         INTEGER NOT NULL,
+                room_name      TEXT    NOT NULL DEFAULT '',
+                ceiling_ht     REAL    NOT NULL DEFAULT 8,
+                length         REAL    NOT NULL DEFAULT 0,
+                width          REAL    NOT NULL DEFAULT 0,
+                num_doors      INTEGER NOT NULL DEFAULT 0,
+                num_windows    INTEGER NOT NULL DEFAULT 0,
+                has_sash       INTEGER NOT NULL DEFAULT 0,
                 has_baseboards INTEGER NOT NULL DEFAULT 0,
-                FOREIGN KEY (est_id) REFERENCES est_construction(est_id)
+                wall_paint_id    INTEGER,
+                ceiling_paint_id INTEGER,
+                sash_paint_id    INTEGER,
+                FOREIGN KEY (est_id) REFERENCES est_construction(est_id),
+                FOREIGN KEY (wall_paint_id)    REFERENCES q_paint_types(paint_id),
+                FOREIGN KEY (ceiling_paint_id) REFERENCES q_paint_types(paint_id),
+                FOREIGN KEY (sash_paint_id)    REFERENCES q_paint_types(paint_id)
             );
         """)
+        # Seed paint types
+        for name in ["Flat", "Eggshell", "Satin", "Semi-Gloss",
+                     "Gloss", "High-Gloss", "Primer", "Specialty"]:
+            cur.execute("INSERT OR IGNORE INTO q_paint_types (type_name) VALUES (?)", (name,))
+        # Migration: add paint columns to existing est_rooms tables
+        for col in ("wall_paint_id", "ceiling_paint_id", "sash_paint_id"):
+            try:
+                cur.execute(f"ALTER TABLE est_rooms ADD COLUMN {col} INTEGER")
+            except Exception:
+                pass
         conn.commit()
         cur.close()
         conn.close()
@@ -150,6 +170,20 @@ class EstimatorSlice:
         self._cest_edoor_var   = tk.StringVar(value=str(e_door or ""))
         self._cest_status_var  = tk.StringVar(value="")
 
+        # Load paint types
+        paint_rows = []
+        try:
+            conn = self._db()
+            paint_rows = conn.execute(
+                "SELECT paint_id, type_name FROM q_paint_types ORDER BY type_name"
+            ).fetchall()
+            conn.close()
+        except Exception:
+            pass
+        self._cest_paint_names = [r[1] for r in paint_rows]
+        self._cest_paint_map   = {r[1]: r[0] for r in paint_rows}
+        self._cest_paint_by_id = {r[0]: r[1] for r in paint_rows}
+
         # Room form vars
         self._cest_rname_var   = tk.StringVar()
         self._cest_rcht_var    = tk.StringVar(value="8")
@@ -159,6 +193,9 @@ class EstimatorSlice:
         self._cest_rwin_var    = tk.StringVar(value="0")
         self._cest_rsash_var   = tk.StringVar(value="No")
         self._cest_rbase_var   = tk.StringVar(value="No")
+        self._cest_wpt_var     = tk.StringVar(value=self._cest_paint_names[0] if self._cest_paint_names else "")
+        self._cest_cpt_var     = tk.StringVar(value=self._cest_paint_names[0] if self._cest_paint_names else "")
+        self._cest_spt_var     = tk.StringVar(value=self._cest_paint_names[0] if self._cest_paint_names else "")
         self._cest_room_edit   = None
         self._cest_room_map    = {}
 
@@ -281,6 +318,18 @@ class EstimatorSlice:
         ttk.Combobox(_col(rrow, "Baseboards"), textvariable=self._cest_rbase_var,
                      values=["Yes","No"], state="readonly",
                      width=5, foreground="black").pack(anchor="w")
+        _sep(rrow)
+        ttk.Combobox(_col(rrow, "Wall Paint"), textvariable=self._cest_wpt_var,
+                     values=self._cest_paint_names, state="readonly",
+                     width=10, foreground="black").pack(anchor="w")
+        _sep(rrow)
+        ttk.Combobox(_col(rrow, "Ceiling Paint"), textvariable=self._cest_cpt_var,
+                     values=self._cest_paint_names, state="readonly",
+                     width=10, foreground="black").pack(anchor="w")
+        _sep(rrow)
+        ttk.Combobox(_col(rrow, "Sash Paint"), textvariable=self._cest_spt_var,
+                     values=self._cest_paint_names, state="readonly",
+                     width=10, foreground="black").pack(anchor="w")
 
         rcrud = tk.Frame(self._cest_int_frame, bg=_BG2)
         rcrud.pack(fill="x", padx=10, pady=(0, 8))
@@ -294,6 +343,8 @@ class EstimatorSlice:
         self._cest_rdel_btn.pack(side="left", padx=(0, 6))
         tk.Button(rcrud, text="CLEAR", command=self._cest_clear_room,
                   bg="#566573", **_EBTN).pack(side="left")
+        tk.Button(rcrud, text="SUMMARY ▶", command=self._cest_show_summary,
+                  bg="#17618a", **_EBTN).pack(side="right")
 
         self.bind_enter_navigation([rname_e], on_submit=self._cest_save_room)
 
@@ -302,9 +353,9 @@ class EstimatorSlice:
                            bg=_BG2, fg=_LINE2, font=("Helvetica", 10, "bold"))
         z3.pack(fill="both", expand=True, padx=16, pady=(0, 10))
 
-        cols   = ("room","cht","sqft","doors","win","sash","base")
-        heads  = ("Room","Ceiling Ht","Flr+Ceil Sq Ft","Doors","Windows","Sash","Baseboards")
-        widths = (140, 80, 110, 60, 70, 60, 80)
+        cols   = ("room","cht","wall_sqft","ceil_sqft","doors","win","sash","base","wpt","cpt","spt")
+        heads  = ("Room","Cht ft","Wall Sq Ft","Ceil Sq Ft","Doors","Win","Sash","Base","Wall Paint","Ceil Paint","Sash Paint")
+        widths = (120, 55, 80, 80, 50, 45, 45, 45, 90, 90, 90)
 
         tw = tk.Frame(z3, bg=_BG2)
         tw.pack(fill="both", expand=True, padx=8, pady=6)
@@ -331,6 +382,82 @@ class EstimatorSlice:
 
         self._cest_on_scope_change()
         self._cest_refresh_rooms()
+
+    def _cest_show_summary(self):
+        """Popup: totals of wall sq ft, ceiling sq ft, and sash windows by paint type."""
+        try:
+            conn = self._db(); cur = conn.cursor()
+            rows = cur.execute(
+                "SELECT r.ceiling_ht, r.length, r.width, r.has_sash,"
+                "r.num_windows, r.wall_paint_id, r.ceiling_paint_id, r.sash_paint_id "
+                "FROM est_rooms r WHERE r.est_id=?",
+                (self._cest_est_id,)
+            ).fetchall()
+            cur.close(); conn.close()
+        except Exception as e:
+            self.log_error(f"_cest_show_summary: {e}"); return
+
+        wall_totals  = {}   # paint_name -> sq ft
+        ceil_totals  = {}
+        sash_totals  = {}   # paint_name -> window count
+
+        for cht, ln, wd, sash, wins, wpt_id, cpt_id, spt_id in rows:
+            h = float(cht or 8); l = float(ln or 0); w = float(wd or 0)
+            wall_sf = round(2 * (l + w) * h, 1)
+            ceil_sf = round(l * w, 1)
+
+            wname = self._cest_paint_by_id.get(wpt_id, "Unspecified")
+            cname = self._cest_paint_by_id.get(cpt_id, "Unspecified")
+            wall_totals[wname] = wall_totals.get(wname, 0) + wall_sf
+            ceil_totals[cname] = ceil_totals.get(cname, 0) + ceil_sf
+
+            if sash and wins and spt_id:
+                sname = self._cest_paint_by_id.get(spt_id, "Unspecified")
+                sash_totals[sname] = sash_totals.get(sname, 0) + int(wins)
+
+        popup = tk.Toplevel(self.root)
+        popup.title("Estimate Summary — Paint Totals")
+        popup.configure(bg="#0e1726")
+        popup.geometry("540x440+120+80")
+        popup.transient(self.root)
+        popup.grab_set()
+
+        shell = tk.Frame(popup, bg="#0e1726", padx=16, pady=12)
+        shell.pack(fill="both", expand=True)
+
+        tk.Label(shell, text="Paint Type Totals",
+                 bg="#0e1726", fg="#f4c26b",
+                 font=("Helvetica", 13, "bold")).pack(anchor="w", pady=(0, 10))
+
+        def _section(title, data, unit):
+            tk.Label(shell, text=title, bg="#0e1726", fg="#88b8de",
+                     font=("Helvetica", 10, "bold")).pack(anchor="w", pady=(6, 2))
+            if not data:
+                tk.Label(shell, text="  (none)", bg="#0e1726", fg="#7fb3d3",
+                         font=("Helvetica", 9)).pack(anchor="w")
+                return
+            total = 0
+            for paint, qty in sorted(data.items()):
+                tk.Label(shell,
+                         text=f"  {paint:<18}  {qty:,.1f} {unit}",
+                         bg="#0e1726", fg="#e0eaff",
+                         font=("Helvetica", 10, "bold" if paint=="Unspecified" else "normal")
+                         ).pack(anchor="w")
+                total += qty
+            tk.Frame(shell, bg="#1f5f8b", height=1).pack(fill="x", pady=(4, 0))
+            tk.Label(shell,
+                     text=f"  {'TOTAL':<18}  {total:,.1f} {unit}",
+                     bg="#0e1726", fg="#27ae60",
+                     font=("Helvetica", 10, "bold")).pack(anchor="w")
+
+        _section("WALLS", wall_totals, "sq ft")
+        _section("CEILINGS", ceil_totals, "sq ft")
+        _section("SASH (windows)", sash_totals, "windows")
+
+        tk.Button(shell, text="Close", command=popup.destroy,
+                  bg="#566573", fg="white", relief="flat",
+                  font=("Helvetica", 10, "bold"), padx=14, pady=5,
+                  cursor="hand2").pack(pady=(16, 0))
 
     def _cest_back_to_job(self):
         self.show_record_maintenance()
@@ -389,22 +516,28 @@ class EstimatorSlice:
             self._cest_status_var.set("Check numeric room fields."); return
         sash  = 1 if self._cest_rsash_var.get() == "Yes" else 0
         base  = 1 if self._cest_rbase_var.get() == "Yes" else 0
+        wpt   = self._cest_paint_map.get(self._cest_wpt_var.get())
+        cpt   = self._cest_paint_map.get(self._cest_cpt_var.get())
+        spt   = self._cest_paint_map.get(self._cest_spt_var.get()) if sash else None
         conn = None
         try:
             conn = self._db(); cur = conn.cursor()
             if self._cest_room_edit is None:
                 cur.execute(
                     "INSERT INTO est_rooms (est_id,room_name,ceiling_ht,length,width,"
-                    "num_doors,num_windows,has_sash,has_baseboards) VALUES (?,?,?,?,?,?,?,?,?)",
+                    "num_doors,num_windows,has_sash,has_baseboards,"
+                    "wall_paint_id,ceiling_paint_id,sash_paint_id) "
+                    "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
                     (self._cest_est_id, name, cht, length, width,
-                     doors, wins, sash, base))
+                     doors, wins, sash, base, wpt, cpt, spt))
                 self._cest_status_var.set(f"Room '{name}' added.")
             else:
                 cur.execute(
                     "UPDATE est_rooms SET room_name=?,ceiling_ht=?,length=?,width=?,"
-                    "num_doors=?,num_windows=?,has_sash=?,has_baseboards=? WHERE room_id=?",
+                    "num_doors=?,num_windows=?,has_sash=?,has_baseboards=?,"
+                    "wall_paint_id=?,ceiling_paint_id=?,sash_paint_id=? WHERE room_id=?",
                     (name, cht, length, width, doors, wins, sash, base,
-                     self._cest_room_edit))
+                     wpt, cpt, spt, self._cest_room_edit))
                 self._cest_status_var.set(f"Room '{name}' updated.")
             conn.commit(); cur.close(); conn.close()
         except Exception as e:
@@ -441,6 +574,10 @@ class EstimatorSlice:
         self._cest_rwin_var.set("0")
         self._cest_rsash_var.set("No")
         self._cest_rbase_var.set("No")
+        first = self._cest_paint_names[0] if self._cest_paint_names else ""
+        self._cest_wpt_var.set(first)
+        self._cest_cpt_var.set(first)
+        self._cest_spt_var.set(first)
         self._cest_rdel_btn.config(state="disabled")
         if hasattr(self, "_cest_tree"):
             for iid in self._cest_tree.selection():
@@ -455,7 +592,8 @@ class EstimatorSlice:
             conn = self._db(); cur = conn.cursor()
             row = cur.execute(
                 "SELECT room_id,room_name,ceiling_ht,length,width,"
-                "num_doors,num_windows,has_sash,has_baseboards "
+                "num_doors,num_windows,has_sash,has_baseboards,"
+                "wall_paint_id,ceiling_paint_id,sash_paint_id "
                 "FROM est_rooms WHERE room_id=?", (rid,)
             ).fetchone()
             cur.close(); conn.close()
@@ -471,6 +609,9 @@ class EstimatorSlice:
         self._cest_rwin_var.set(str(row[6]))
         self._cest_rsash_var.set("Yes" if row[7] else "No")
         self._cest_rbase_var.set("Yes" if row[8] else "No")
+        self._cest_wpt_var.set(self._cest_paint_by_id.get(row[9], ""))
+        self._cest_cpt_var.set(self._cest_paint_by_id.get(row[10], ""))
+        self._cest_spt_var.set(self._cest_paint_by_id.get(row[11], ""))
         self._cest_rdel_btn.config(state="normal")
         self._cest_status_var.set("Loaded for editing.")
 
@@ -482,7 +623,8 @@ class EstimatorSlice:
             conn = self._db(); cur = conn.cursor()
             rows = cur.execute(
                 "SELECT room_id,room_name,ceiling_ht,length,width,"
-                "num_doors,num_windows,has_sash,has_baseboards "
+                "num_doors,num_windows,has_sash,has_baseboards,"
+                "wall_paint_id,ceiling_paint_id,sash_paint_id "
                 "FROM est_rooms WHERE est_id=? ORDER BY room_id ASC",
                 (self._cest_est_id,)
             ).fetchall()
@@ -490,11 +632,17 @@ class EstimatorSlice:
         except Exception as e:
             self.log_error(f"_cest_refresh_rooms: {e}"); return
         for row in rows:
-            rid, name, cht, ln, wd, doors, wins, sash, base = row
-            sqft = round(2 * float(ln or 0) * float(wd or 0), 1)  # floor + ceiling
+            rid, name, cht, ln, wd, doors, wins, sash, base, wpt, cpt, spt = row
+            l, w, h = float(ln or 0), float(wd or 0), float(cht or 8)
+            wall_sqft = round(2 * (l + w) * h, 1)   # perimeter × height
+            ceil_sqft = round(l * w, 1)               # L × W
             iid = self._cest_tree.insert("", "end", values=(
-                name, f"{cht:.1f} ft", f"{sqft} sqft", doors, wins,
-                "Yes" if sash else "No", "Yes" if base else "No"
+                name, f"{h:.1f}", f"{wall_sqft}", f"{ceil_sqft}",
+                doors, wins,
+                "Y" if sash else "N", "Y" if base else "N",
+                self._cest_paint_by_id.get(wpt, "—"),
+                self._cest_paint_by_id.get(cpt, "—"),
+                self._cest_paint_by_id.get(spt, "—") if sash else "N/A",
             ))
             self._cest_room_map[iid] = rid
 
