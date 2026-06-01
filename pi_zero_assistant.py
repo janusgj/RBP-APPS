@@ -11386,6 +11386,11 @@ class JAIE_Master_System:
         Return list of dicts with keys: text, command, bg, fg (optional)."""
         return []
 
+    def on_record_maintenance_table_opened(self, table_name):
+        """Hook called after a table is fully loaded in Record Maintenance.
+        Slices use this to show/hide context-specific buttons in zone4."""
+        _ = table_name
+
     def on_scheduler_appointment_saved(self, planning_item_id):
         """Hook called after a planning item is committed — slices use this to
         save cross-reference records (e.g., matter-to-appointment links)."""
@@ -13858,6 +13863,7 @@ class JAIE_Master_System:
                 "peo": "People",
                 "pla": "Places",
                 "ite": "Things",
+                "job": "Jobs",
                 "qualifiers": "Qualifiers"
             }
             if table_name == "qualifiers" and getattr(self, "qualifier_context_parent", None):
@@ -13868,6 +13874,7 @@ class JAIE_Master_System:
         self.detail_text.insert(tk.END, f"{table_name}\nLoading records and form...")
         # ...table_tree is always initialized from Task Maintenance screen; guard removed
         self.load_table_data(table_name)
+        self.on_record_maintenance_table_opened(table_name)
 
     def get_table_fields(self, table_name):
         conn = None

@@ -35,11 +35,34 @@ class EstimatorSlice:
         return [("ESTIMATE", self.show_estimator_screen, "#6c3483")]
 
     def get_record_zone4_extra_left_buttons(self):
-        """Show ESTIMATE button on the job record CRUD bar."""
-        if str(getattr(self, "current_table", "") or "").strip().lower() == "job":
-            return [{"text": "ESTIMATE", "command": self._open_estimator_from_job,
-                     "bg": "#6c3483"}]
+        # Replaced by on_record_maintenance_table_opened for correct timing.
         return []
+
+    def on_record_maintenance_table_opened(self, table_name):
+        """Show ESTIMATE button in zone4 when the job table is active."""
+        btn = getattr(self, "_est_job_btn", None)
+        zone4 = getattr(self, "zone4", None)
+
+        if str(table_name or "").strip().lower() == "job":
+            if btn is None or not btn.winfo_exists():
+                if zone4 and zone4.winfo_exists():
+                    import tkinter as tk
+                    self._est_job_btn = tk.Button(
+                        zone4,
+                        text="ESTIMATE",
+                        command=self._open_estimator_from_job,
+                        bg="#6c3483", fg="white", relief="flat",
+                        font=("Helvetica", 9, "bold"),
+                        padx=10, pady=4, cursor="hand2",
+                        activeforeground="white",
+                        activebackground="#8e44ad",
+                    )
+                    self._est_job_btn.pack(side="left", padx=(6, 0))
+            elif btn:
+                btn.pack(side="left", padx=(6, 0))
+        else:
+            if btn and btn.winfo_exists():
+                btn.pack_forget()
 
     def _open_estimator_from_job(self):
         """Navigate to the estimator, pre-filling address from the selected job's peo record."""
