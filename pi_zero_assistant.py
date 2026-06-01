@@ -14849,7 +14849,7 @@ class JAIE_Master_System:
                     combo_state = 'readonly'
                     if q_table == 'notes_ledger' and field_name_lc == 'notes':
                         combo_state = 'normal'
-                    combo = ttk.Combobox(field_container, textvariable=var, values=options, state=combo_state, font=self.rm_font, width=field_width)
+                    combo = ttk.Combobox(field_container, textvariable=var, values=options, state=combo_state, font=self.rm_font, width=field_width, foreground="black")
                     if compact_layout:
                         combo.pack(anchor='w', padx=4, pady=(0, 2))
                     else:
@@ -14872,6 +14872,7 @@ class JAIE_Master_System:
                             state='readonly',
                             font=self.rm_font,
                             width=max(10, min(18, field_width - 2)),
+                            foreground="black",
                         )
                         type_combo.pack(side='left')
                         type_combo.bind("<<ComboboxSelected>>", self.on_record_note_type_changed, add="+")
@@ -14885,7 +14886,7 @@ class JAIE_Master_System:
                     self.record_vars[field] = var
                     self.form_fields.append(combo)
                 else:
-                    entry = tk.Entry(field_container, textvariable=var, width=field_width, font=self.rm_font)
+                    entry = tk.Entry(field_container, textvariable=var, width=field_width, font=self.rm_font, fg="black", bg="white")
                     if compact_layout:
                         entry.pack(anchor='w', padx=4, pady=(0, 2))
                     else:
@@ -14946,6 +14947,7 @@ class JAIE_Master_System:
                         state='readonly',
                         font=self.rm_font,
                         width=16,
+                        foreground="black",
                     )
                     if compact_layout:
                         combo.pack(anchor='w', padx=5, pady=(0, 3))
@@ -14965,6 +14967,7 @@ class JAIE_Master_System:
                         state='readonly',
                         font=self.rm_font,
                         width=16,
+                        foreground="black",
                     )
                     if compact_layout:
                         combo.pack(anchor='w', padx=5, pady=(0, 3))
@@ -14983,6 +14986,7 @@ class JAIE_Master_System:
                         state='readonly',
                         font=self.rm_font,
                         width=8,
+                        foreground="black",
                     )
                     if compact_layout:
                         combo.pack(anchor='w', padx=5, pady=(0, 3))
@@ -14993,7 +14997,7 @@ class JAIE_Master_System:
                     self.form_fields.append(combo)
                     continue
 
-                entry = tk.Entry(field_container, textvariable=var, width=16 if field == "qualifier_text" else 12, font=self.rm_font)
+                entry = tk.Entry(field_container, textvariable=var, width=16 if field == "qualifier_text" else 12, font=self.rm_font, fg="black", bg="white")
                 if compact_layout:
                     entry.pack(anchor='w', padx=5, pady=(0, 3))
                 else:
