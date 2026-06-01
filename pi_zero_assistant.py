@@ -40,7 +40,7 @@ BUSINESS_USE_PCT         = round(BUSINESS_USE_SQFT / HOME_TOTAL_SQFT, 4)  # 0.35
 #   Business share: $5,091 * 35.8% ≈ $1,823/yr to acct 5215
 
 # --- CORE SYSTEM IDENTITY ---
-COMPANY_NAME = "PI ASSISTANT"
+COMPANY_NAME = "Pi CONSTRUCTION ASSISTANT"
 SYSTEM_ID = "PI_ASSISTANT_v2.0"
 OWNER_USER_ID = "GJJ2026"
 OWNER_PASSWORD = "012640"
@@ -7189,8 +7189,7 @@ class JAIE_Master_System:
         return model.replace("Raspberry ", "").replace("raspberry ", "").strip()
 
     def get_assistant_banner_title(self):
-        hardware_label = str(self.get_pi_hardware_banner_label() or "Pi").upper()
-        return f"{hardware_label} ASSISTANT"
+        return COMPANY_NAME
 
     def get_primary_mac_address(self):
         for iface in ("eth0", "wlan0"):
