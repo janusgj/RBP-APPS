@@ -1389,6 +1389,115 @@ class LegalSlice:
                         row[5] or "", row[6] or ""))
             self._legd_tk_tree_map[iid] = row[0]
 
+    # ========================================= scheduler type overrides
+
+    def get_scheduler_type_options(self):
+        """Append 'Case' to the standard type list."""
+        base = super().get_scheduler_type_options()
+        if "Case" not in base:
+            base = list(base) + ["Case"]
+        return base
+
+    def on_scheduler_type_change(self, *args):
+        """Intercept 'Case' selection; delegate everything else to core."""
+        current = str(getattr(self, "quick_type_var",
+                               __import__("tkinter").StringVar()).get() or "").strip()
+        if current == "Case":
+            self._leg_show_case_picker()
+            return
+        super().on_scheduler_type_change(*args)
+
+    def _leg_show_case_picker(self):
+        """Popup listing all active matters; selecting one opens the detail screen."""
+        self._leg_ensure_schema()
+        owner = self.get_active_owner_user()
+        matters = self._leg_qrows(
+            "SELECT m.matter_id, m.matter_number, COALESCE(t.type_name,'—'), "
+            "COALESCE(p.name,'—'), COALESCE(s.status_name,'—') "
+            "FROM leg_matters m "
+            "LEFT JOIN q_case_types  t ON t.type_id=m.type_id "
+            "LEFT JOIN q_case_status s ON s.status_id=m.status_id "
+            "LEFT JOIN peo           p ON p.peo_id=m.peo_id "
+            "WHERE m.owner_user_id=? "
+            "ORDER BY m.matter_number COLLATE NOCASE",
+            (owner,),
+        )
+
+        popup = __import__("tkinter").Toplevel(self.root)
+        popup.title("Select Case")
+        popup.configure(bg="#0e1726")
+        popup.geometry("700x420+100+100")
+        popup.transient(self.root)
+        popup.grab_set()
+
+        import tkinter as tk
+        import tkinter.ttk as ttk
+
+        tk.Label(popup, text="Select a Case to open",
+                 bg="#0e1726", fg="#f4c26b",
+                 font=("Helvetica", 13, "bold")).pack(anchor="w", padx=16, pady=(12, 4))
+        tk.Label(popup, text="Double-click or select and press Open.",
+                 bg="#0e1726", fg="#9bd1ff",
+                 font=("Helvetica", 9)).pack(anchor="w", padx=16, pady=(0, 8))
+
+        frame = tk.Frame(popup, bg="#0e1726")
+        frame.pack(fill="both", expand=True, padx=16, pady=(0, 8))
+
+        cols   = ("matter", "type", "client", "status")
+        heads  = ("Matter #", "Case Type", "Client", "Status")
+        widths = (120, 120, 200, 100)
+
+        style = ttk.Style()
+        style.configure("CasePicker.Treeview",
+                        font=("Helvetica", 10), rowheight=24,
+                        background="#0e1726", foreground="#e0eaff",
+                        fieldbackground="#0e1726")
+        style.configure("CasePicker.Treeview.Heading",
+                        font=("Helvetica", 10, "bold"), foreground=_LINE)
+
+        tree = ttk.Treeview(frame, columns=cols, show="headings",
+                            selectmode="browse", style="CasePicker.Treeview")
+        for col, head, width in zip(cols, heads, widths):
+            tree.heading(col, text=head)
+            tree.column(col, width=width, minwidth=40, stretch=(col == "client"))
+        tree.pack(side="left", fill="both", expand=True)
+
+        vsb = ttk.Scrollbar(frame, orient="vertical", command=tree.yview)
+        vsb.pack(side="right", fill="y")
+        tree.configure(yscrollcommand=vsb.set)
+
+        tree_map = {}
+        for matter_id, mnum, mtype, client, status in matters:
+            iid = tree.insert("", "end", values=(mnum, mtype, client, status))
+            tree_map[iid] = matter_id
+
+        def open_selected():
+            sel = tree.selection()
+            if not sel:
+                return
+            matter_id = tree_map.get(sel[0])
+            if matter_id:
+                popup.destroy()
+                self.show_matter_detail_screen(matter_id)
+
+        tree.bind("<Double-1>", lambda _e: open_selected())
+
+        btn_row = tk.Frame(popup, bg="#0e1726")
+        btn_row.pack(fill="x", padx=16, pady=(0, 12))
+        tk.Button(btn_row, text="OPEN CASE", command=open_selected,
+                  bg="#1a5276", fg="white", relief="flat",
+                  font=("Helvetica", 10, "bold"), padx=14, pady=5,
+                  cursor="hand2").pack(side="left")
+        tk.Button(btn_row, text="Cancel", command=popup.destroy,
+                  bg="#566573", fg="white", relief="flat",
+                  font=("Helvetica", 10, "bold"), padx=14, pady=5,
+                  cursor="hand2").pack(side="left", padx=(8, 0))
+
+        if matters:
+            first = tree.get_children()[0]
+            tree.selection_set(first)
+            tree.focus(first)
+
     # ============================================ scheduler matter hooks
 
     def build_scheduler_matter_panel(self, parent):
