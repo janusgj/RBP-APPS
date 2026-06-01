@@ -1,0 +1,16 @@
+{
+  "customer": "dev",
+  "enabled_blades": [
+    {
+      "id": "estimator",
+      "module": "slice_estimator",
+      "class": "EstimatorSlice",
+      "entrypoints": {
+        "feature_flags": ["estimator"]
+      },
+      "db_requirements": {
+        "required_tables": ["q_trades", "est_estimates"]
+      }
+    }
+  ]
+}

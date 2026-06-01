@@ -1,0 +1,17 @@
+__pycache__/
+*.pyc
+
+# Live and backup databases
+*.db
+*.db.*
+
+# Logs and generated output
+*.log
+create_shippable_pa_sd.log
+
+# Operational runtime directories
+record_notes/
+ship_records/
+
+# Hardware-locked config (generated at manufacture, not source)
+zero_owner_registration.json

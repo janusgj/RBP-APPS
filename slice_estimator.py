@@ -1,0 +1,466 @@
+import tkinter as tk
+from tkinter import ttk, messagebox
+from datetime import datetime
+
+_SEVERITY_MULTIPLIERS = {"Minor": 1.0, "Moderate": 1.4, "Major": 1.8}
+_SEVERITY_OPTIONS = list(_SEVERITY_MULTIPLIERS.keys())
+
+_BG       = "#070b17"
+_LINE     = "#1f5f8b"
+_LBL_FG   = "#e0eaff"
+_LBL_FONT = ("Helvetica", 8, "bold")
+_VAL_FONT = ("Helvetica", 10)
+_BTN      = dict(bg="#1f5f8b", fg="white", relief="flat",
+                 font=("Helvetica", 9, "bold"), padx=10, pady=4, cursor="hand2",
+                 activeforeground="white")
+
+
+class EstimatorSlice:
+    """
+    Vertical-market slice: job estimating for trades (roofing, painting, etc.).
+
+    Tables created in zero_pi_assistant.db:
+      q_trades    — lookup: trade_id, trade_name, unit_label, base_rate
+      est_estimates — records: est_id, owner_user_id, trade_id, address,
+                                units, severity, total_est, created_at
+    """
+
+    # --------------------------------------------------------- nav hook
+
+    def get_extra_nav_actions(self):
+        return [("ESTIMATE", self.show_estimator_screen, "#6c3483", "#8e44ad")]
+
+    # ------------------------------------------------------------------ schema
+
+    def _est_ensure_schema(self):
+        conn = self._db()
+        cur = conn.cursor()
+        cur.executescript("""
+            CREATE TABLE IF NOT EXISTS q_trades (
+                trade_id   INTEGER PRIMARY KEY AUTOINCREMENT,
+                trade_name TEXT    NOT NULL UNIQUE,
+                unit_label TEXT    NOT NULL,
+                base_rate  REAL    NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS est_estimates (
+                est_id        INTEGER PRIMARY KEY AUTOINCREMENT,
+                owner_user_id TEXT    NOT NULL,
+                trade_id      INTEGER NOT NULL,
+                address       TEXT    NOT NULL,
+                units         REAL    NOT NULL,
+                severity      TEXT    NOT NULL,
+                total_est     REAL    NOT NULL,
+                created_at    TEXT    NOT NULL,
+                FOREIGN KEY (trade_id) REFERENCES q_trades(trade_id)
+            );
+        """)
+        # Seed default trades only when table is empty.
+        count = cur.execute("SELECT COUNT(*) FROM q_trades").fetchone()[0]
+        if count == 0:
+            cur.executemany(
+                "INSERT INTO q_trades (trade_name, unit_label, base_rate) VALUES (?,?,?)",
+                [
+                    ("Roofing",    "Squares",   450.00),
+                    ("Painting",   "Sq Ft",       2.10),
+                    ("Plumbing",   "Fix/Hr",    150.00),
+                    ("Structural", "Lin Ft",    125.00),
+                ],
+            )
+        conn.commit()
+        cur.close()
+        conn.close()
+
+    def _est_load_trades(self):
+        """Return list of (trade_id, trade_name, unit_label, base_rate)."""
+        try:
+            conn = self._db()
+            cur = conn.cursor()
+            rows = cur.execute(
+                "SELECT trade_id, trade_name, unit_label, base_rate FROM q_trades ORDER BY trade_name"
+            ).fetchall()
+            cur.close()
+            conn.close()
+            return rows
+        except Exception as e:
+            self.log_error(f"_est_load_trades: {e}")
+            return []
+
+    # ------------------------------------------------------------------ screen
+
+    def show_estimator_screen(self):
+        if not self.prepare_screen():
+            return
+        self.current_screen_id = "ESTIMATOR"
+        self._est_ensure_schema()
+
+        # Instance state for this screen — no __init__ override needed.
+        self._est_edit_id      = None          # est_id being edited, or None for new
+        self._est_trade_map    = {}            # trade_name -> (trade_id, unit_label, base_rate)
+        self._est_tree_map     = {}            # tree iid -> est_id
+        self._est_trade_var    = tk.StringVar()
+        self._est_unit_hint    = tk.StringVar(value="")
+        self._est_address_var  = tk.StringVar()
+        self._est_units_var    = tk.StringVar()
+        self._est_severity_var = tk.StringVar(value=_SEVERITY_OPTIONS[0])
+        self._est_total_var    = tk.StringVar(value="—")
+        self._est_status_var   = tk.StringVar(value="Select a trade to begin.")
+
+        trades = self._est_load_trades()
+        trade_names = [r[1] for r in trades]
+        for r in trades:
+            self._est_trade_map[r[1]] = (r[0], r[2], r[3])   # name -> (id, unit_label, rate)
+        if trade_names:
+            self._est_trade_var.set(trade_names[0])
+            self._est_update_unit_hint()
+
+        shell = tk.Frame(self.root, bg=_BG)
+        shell.pack(expand=True, fill="both")
+
+        self.build_standard_action_header(
+            shell,
+            title_text="ESTIMATOR",
+            show_return=True,
+            show_logout=True,
+        )
+
+        # ── Zone 1: input form ──────────────────────────────────────────────
+        z1 = tk.LabelFrame(
+            shell,
+            text="Zone 1 | New Estimate",
+            bg=_BG, fg=_LINE,
+            font=("Helvetica", 11, "bold"),
+            highlightthickness=1,
+            highlightbackground=_LINE,
+        )
+        z1.pack(fill="x", padx=16, pady=(0, 6))
+
+        fields_row = tk.Frame(z1, bg=_BG)
+        fields_row.pack(fill="x", padx=10, pady=(8, 4))
+
+        def _col(label):
+            c = tk.Frame(fields_row, bg=_BG)
+            c.pack(side="left", padx=(0, 10), anchor="n")
+            tk.Label(c, text=label, bg=_BG, fg=_LBL_FG, font=_LBL_FONT).pack(anchor="w")
+            return c
+
+        def _sep():
+            tk.Frame(fields_row, bg=_LINE, width=1).pack(side="left", fill="y", padx=(0, 10))
+
+        # Trade
+        trade_col = _col("Trade")
+        trade_cb = ttk.Combobox(
+            trade_col,
+            textvariable=self._est_trade_var,
+            values=trade_names,
+            state="readonly",
+            width=14,
+        )
+        trade_cb.pack(anchor="w")
+        tk.Label(trade_col, textvariable=self._est_unit_hint,
+                 bg=_BG, fg="#7fb3d3", font=_LBL_FONT).pack(anchor="w")
+        trade_cb.bind("<<ComboboxSelected>>", lambda _e: self._est_update_unit_hint())
+
+        _sep()
+
+        # Address
+        addr_col = _col("Address / Site")
+        addr_entry = tk.Entry(addr_col, textvariable=self._est_address_var,
+                              width=22, bg="white", fg="#1a3a1a", font=_VAL_FONT)
+        addr_entry.pack(anchor="w")
+
+        _sep()
+
+        # Units
+        units_col = _col("Units")
+        units_entry = tk.Entry(units_col, textvariable=self._est_units_var,
+                               width=8, bg="white", fg="#1a3a1a", font=_VAL_FONT)
+        units_entry.pack(anchor="w")
+        self._est_units_var.trace_add("write", lambda *_: self._est_recalculate())
+
+        _sep()
+
+        # Severity
+        sev_col = _col("Severity")
+        ttk.Combobox(
+            sev_col,
+            textvariable=self._est_severity_var,
+            values=_SEVERITY_OPTIONS,
+            state="readonly",
+            width=10,
+        ).pack(anchor="w")
+        self._est_severity_var.trace_add("write", lambda *_: self._est_recalculate())
+
+        _sep()
+
+        # Total (read-only display)
+        total_col = _col("Total Est.")
+        tk.Label(total_col, textvariable=self._est_total_var,
+                 bg=_BG, fg="#27ae60",
+                 font=("Helvetica", 14, "bold")).pack(anchor="w", pady=(4, 0))
+
+        # ── CRUD bar ────────────────────────────────────────────────────────
+        crud = tk.Frame(z1, bg=_BG)
+        crud.pack(fill="x", padx=10, pady=(0, 8))
+
+        self._est_save_btn = tk.Button(
+            crud, text="SAVE", command=self._est_save,
+            bg="#1e8449", **{k: v for k, v in _BTN.items() if k not in ("bg",)},
+        )
+        self._est_save_btn.pack(side="left", padx=(0, 6))
+
+        self._est_del_btn = tk.Button(
+            crud, text="DELETE", command=self._est_delete,
+            bg="#95a5a6", fg="#2f2f2f",
+            relief="flat", font=_BTN["font"], padx=10, pady=4,
+            state="disabled",
+        )
+        self._est_del_btn.pack(side="left", padx=(0, 6))
+
+        tk.Button(
+            crud, text="CLEAR", command=self._est_clear_form,
+            bg="#566573", **{k: v for k, v in _BTN.items() if k not in ("bg",)},
+        ).pack(side="left")
+
+        tk.Label(crud, textvariable=self._est_status_var,
+                 bg=_BG, fg="#aab7c4", font=("Helvetica", 9)).pack(side="left", padx=(16, 0))
+
+        self.bind_enter_navigation(
+            [addr_entry, units_entry],
+            on_submit=self._est_save,
+        )
+
+        # ── Zone 3: existing estimates ──────────────────────────────────────
+        z3 = tk.LabelFrame(
+            shell,
+            text="Zone 3 | Existing Estimates",
+            bg=_BG, fg=_LINE,
+            font=("Helvetica", 11, "bold"),
+        )
+        z3.pack(fill="both", expand=True, padx=16, pady=(0, 10))
+
+        cols = ("trade", "address", "units", "severity", "total")
+        col_heads = ("Trade", "Address / Site", "Units", "Severity", "Total Est.")
+        col_widths = (120, 260, 60, 80, 100)
+
+        tree_wrap = tk.Frame(z3, bg=_BG)
+        tree_wrap.pack(fill="both", expand=True, padx=8, pady=6)
+
+        style = ttk.Style()
+        style.configure("Est.Treeview",
+                        font=("Helvetica", 10), rowheight=22,
+                        background="#0e1726", foreground="#e0eaff",
+                        fieldbackground="#0e1726")
+        style.configure("Est.Treeview.Heading",
+                        font=("Helvetica", 10, "bold"), foreground=_LINE)
+
+        self._est_tree = ttk.Treeview(
+            tree_wrap, columns=cols, show="headings",
+            selectmode="browse", style="Est.Treeview",
+        )
+        for col, head, width in zip(cols, col_heads, col_widths):
+            self._est_tree.heading(col, text=head)
+            self._est_tree.column(col, width=width, minwidth=40, stretch=(col == "address"))
+        self._est_tree.pack(side="left", fill="both", expand=True)
+        self._est_tree.bind("<<TreeviewSelect>>", self._est_on_select)
+
+        vsb = ttk.Scrollbar(tree_wrap, orient="vertical", command=self._est_tree.yview)
+        vsb.pack(side="right", fill="y")
+        hsb = ttk.Scrollbar(z3, orient="horizontal", command=self._est_tree.xview)
+        hsb.pack(fill="x", padx=8, pady=(0, 4))
+        self._est_tree.configure(yscrollcommand=vsb.set, xscrollcommand=hsb.set)
+
+        self._est_refresh_tree()
+
+    # ------------------------------------------------------------------ helpers
+
+    def _est_update_unit_hint(self):
+        name = self._est_trade_var.get()
+        info = self._est_trade_map.get(name)
+        if info:
+            self._est_unit_hint.set(f"({info[1]})")
+        else:
+            self._est_unit_hint.set("")
+        self._est_recalculate()
+
+    def _est_recalculate(self):
+        name = self._est_trade_var.get()
+        info = self._est_trade_map.get(name)
+        if not info:
+            self._est_total_var.set("—")
+            return
+        try:
+            units = float(self._est_units_var.get())
+        except ValueError:
+            self._est_total_var.set("—")
+            return
+        rate = info[2]
+        mult = _SEVERITY_MULTIPLIERS.get(self._est_severity_var.get(), 1.0)
+        total = rate * units * mult
+        self._est_total_var.set(f"${total:,.2f}")
+
+    def _est_get_total_float(self):
+        val = self._est_total_var.get()
+        try:
+            return float(val.replace("$", "").replace(",", ""))
+        except ValueError:
+            return None
+
+    # ------------------------------------------------------------------ CRUD
+
+    def _est_save(self):
+        name     = self._est_trade_var.get().strip()
+        address  = self._est_address_var.get().strip()
+        units_s  = self._est_units_var.get().strip()
+        severity = self._est_severity_var.get()
+
+        if not name:
+            self._est_status_var.set("Select a trade.")
+            return
+        if not address:
+            self._est_status_var.set("Address is required.")
+            return
+        try:
+            units = float(units_s)
+            if units <= 0:
+                raise ValueError
+        except ValueError:
+            self._est_status_var.set("Enter a positive number for Units.")
+            return
+
+        total = self._est_get_total_float()
+        if total is None:
+            self._est_status_var.set("Cannot calculate total — check trade/units.")
+            return
+
+        trade_id = self._est_trade_map[name][0]
+        owner    = self.get_active_owner_user()
+        now      = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+        try:
+            conn = self._db()
+            cur  = conn.cursor()
+            if self._est_edit_id is None:
+                cur.execute(
+                    """INSERT INTO est_estimates
+                       (owner_user_id, trade_id, address, units, severity, total_est, created_at)
+                       VALUES (?,?,?,?,?,?,?)""",
+                    (owner, trade_id, address, units, severity, total, now),
+                )
+                self._est_status_var.set(f"Saved — ${total:,.2f}")
+            else:
+                cur.execute(
+                    """UPDATE est_estimates
+                       SET trade_id=?, address=?, units=?, severity=?, total_est=?
+                       WHERE est_id=? AND owner_user_id=?""",
+                    (trade_id, address, units, severity, total,
+                     self._est_edit_id, owner),
+                )
+                self._est_status_var.set(f"Updated — ${total:,.2f}")
+            conn.commit()
+            cur.close()
+            conn.close()
+        except Exception as e:
+            self.log_error(f"_est_save: {e}")
+            self._est_status_var.set("Save failed — see log.")
+            return
+
+        self._est_clear_form()
+        self._est_refresh_tree()
+
+    def _est_delete(self):
+        if self._est_edit_id is None:
+            return
+        if not messagebox.askyesno("Confirm Delete", "Delete this estimate?"):
+            return
+        try:
+            conn = self._db()
+            cur  = conn.cursor()
+            cur.execute(
+                "DELETE FROM est_estimates WHERE est_id=? AND owner_user_id=?",
+                (self._est_edit_id, self.get_active_owner_user()),
+            )
+            conn.commit()
+            cur.close()
+            conn.close()
+        except Exception as e:
+            self.log_error(f"_est_delete: {e}")
+            self._est_status_var.set("Delete failed — see log.")
+            return
+        self._est_clear_form()
+        self._est_refresh_tree()
+
+    def _est_clear_form(self):
+        self._est_edit_id = None
+        self._est_address_var.set("")
+        self._est_units_var.set("")
+        self._est_severity_var.set(_SEVERITY_OPTIONS[0])
+        self._est_total_var.set("—")
+        self._est_del_btn.config(state="disabled")
+        if hasattr(self, "_est_tree"):
+            for iid in self._est_tree.selection():
+                self._est_tree.selection_remove(iid)
+
+    def _est_on_select(self, _event=None):
+        sel = self._est_tree.selection()
+        if not sel:
+            return
+        est_id = self._est_tree_map.get(sel[0])
+        if est_id is None:
+            return
+        try:
+            conn = self._db()
+            cur  = conn.cursor()
+            row  = cur.execute(
+                """SELECT e.est_id, t.trade_name, e.address, e.units, e.severity, e.total_est
+                   FROM est_estimates e
+                   JOIN q_trades t ON t.trade_id = e.trade_id
+                   WHERE e.est_id=?""",
+                (est_id,),
+            ).fetchone()
+            cur.close()
+            conn.close()
+        except Exception as e:
+            self.log_error(f"_est_on_select: {e}")
+            return
+        if not row:
+            return
+        self._est_edit_id = row[0]
+        self._est_trade_var.set(row[1])
+        self._est_update_unit_hint()
+        self._est_address_var.set(row[2])
+        self._est_units_var.set(str(row[3]))
+        self._est_severity_var.set(row[4])
+        self._est_total_var.set(f"${row[5]:,.2f}")
+        self._est_del_btn.config(state="normal")
+        self._est_status_var.set("Loaded for editing — Save to update.")
+
+    def _est_refresh_tree(self):
+        if not hasattr(self, "_est_tree"):
+            return
+        self._est_tree.delete(*self._est_tree.get_children())
+        self._est_tree_map.clear()
+        owner = self.get_active_owner_user()
+        try:
+            conn = self._db()
+            cur  = conn.cursor()
+            rows = cur.execute(
+                """SELECT e.est_id, t.trade_name, e.address, e.units, e.severity, e.total_est
+                   FROM est_estimates e
+                   JOIN q_trades t ON t.trade_id = e.trade_id
+                   WHERE e.owner_user_id=?
+                   ORDER BY e.est_id DESC""",
+                (owner,),
+            ).fetchall()
+            cur.close()
+            conn.close()
+        except Exception as e:
+            self.log_error(f"_est_refresh_tree: {e}")
+            return
+        for row in rows:
+            est_id, trade, address, units, severity, total = row
+            iid = self._est_tree.insert(
+                "", "end",
+                values=(trade, address, units, severity, f"${total:,.2f}"),
+            )
+            self._est_tree_map[iid] = est_id

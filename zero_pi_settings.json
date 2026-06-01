@@ -1,0 +1,11 @@
+{
+  "auto_open_email_on_login": false,
+  "preferred_web_browser": "chrome",
+  "performance_mode": false,
+  "registration_email_dispatched": false,
+  "registration_email_dispatched_at": "",
+  "registration_email_dispatch_method": "",
+  "registration_post_url": "",
+  "reseller_id": "",
+  "shipment_serial": ""
+}

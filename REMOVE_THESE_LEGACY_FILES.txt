@@ -1,0 +1,6 @@
+alamode_personal_assistant.py
+Personal_Assistant/
+Pi_Zero_Assistant.py
+PI_Zero_Assistant/PI_Zero_Assistant/pi_zero_assistant.py
+__pycache__/alamode_personal_assistant.cpython-311.pyc
+__pycache__/Pi_Zero_Assistant.cpython-311.pyc
