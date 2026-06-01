@@ -5500,14 +5500,14 @@ class JAIE_Master_System:
                 params.extend([like_value, like_value, like_value])
             elif not include_all_when_blank:
                 days = int(lookback_days or RECENT_CONTACT_LOOKBACK_DAYS)
-                where_filters.append("datetime(COALESCE(cl.last_contact_at, COALESCE(nl.updated_at, nl.created_at), '')) >= datetime('now', ?)")
+                where_filters.append("datetime(COALESCE(cl.last_contact_at, '')) >= datetime('now', ?)")
                 params.append(f"-{days} days")
 
             sql = base_select
             if where_filters:
                 sql += " AND " + " AND ".join(where_filters)
             sql += (
-                " ORDER BY datetime(COALESCE(cl.last_contact_at, COALESCE(nl.updated_at, nl.created_at), '1970-01-01 00:00:00')) DESC,"
+                " ORDER BY datetime(COALESCE(cl.last_contact_at, '1970-01-01 00:00:00')) DESC,"
                 " display_name COLLATE NOCASE ASC, p.peo_id ASC LIMIT ?"
             )
             params.append(int(limit))
@@ -5538,7 +5538,7 @@ class JAIE_Master_System:
                 if fallback_filters:
                     fallback_sql += " AND " + " AND ".join(fallback_filters)
                 fallback_sql += (
-                    " ORDER BY datetime(COALESCE(cl.last_contact_at, COALESCE(nl.updated_at, nl.created_at), '1970-01-01 00:00:00')) DESC,"
+                    " ORDER BY datetime(COALESCE(cl.last_contact_at, '1970-01-01 00:00:00')) DESC,"
                     " display_name COLLATE NOCASE ASC, p.peo_id ASC LIMIT ?"
                 )
                 fallback_params.append(int(limit))
