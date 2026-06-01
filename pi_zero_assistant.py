@@ -13706,6 +13706,7 @@ class JAIE_Master_System:
         self.crud_buttons["RECORD"] = record_crud_buttons.get("SAVE")
         self.crud_buttons["DELETE"] = record_crud_buttons.get("DELETE")
         self.crud_buttons["NEXT"] = record_crud_buttons.get("NEXT")
+        self.rm_buttons_left = buttons_left
 
         for btn_cfg in self.get_record_zone4_extra_left_buttons():
             tk.Button(

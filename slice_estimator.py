@@ -39,27 +39,26 @@ class EstimatorSlice:
         return []
 
     def on_record_maintenance_table_opened(self, table_name):
-        """Show ESTIMATE button in zone4 when the job table is active."""
+        """Show ESTIMATE button in the CRUD bar when the job table is active."""
+        import tkinter as tk
         btn = getattr(self, "_est_job_btn", None)
-        zone4 = getattr(self, "zone4", None)
+        bar = getattr(self, "rm_buttons_left", None)
 
         if str(table_name or "").strip().lower() == "job":
+            if bar is None or not bar.winfo_exists():
+                return
             if btn is None or not btn.winfo_exists():
-                if zone4 and zone4.winfo_exists():
-                    import tkinter as tk
-                    self._est_job_btn = tk.Button(
-                        zone4,
-                        text="ESTIMATE",
-                        command=self._open_estimator_from_job,
-                        bg="#6c3483", fg="white", relief="flat",
-                        font=("Helvetica", 9, "bold"),
-                        padx=10, pady=4, cursor="hand2",
-                        activeforeground="white",
-                        activebackground="#8e44ad",
-                    )
-                    self._est_job_btn.pack(side="left", padx=(6, 0))
-            elif btn:
-                btn.pack(side="left", padx=(6, 0))
+                self._est_job_btn = tk.Button(
+                    bar,
+                    text="ESTIMATE",
+                    command=self._open_estimator_from_job,
+                    bg="#6c3483", fg="white", relief="flat",
+                    font=("Helvetica", 9, "bold"),
+                    padx=10, pady=4, cursor="hand2",
+                    activeforeground="white",
+                    activebackground="#8e44ad",
+                )
+            self._est_job_btn.pack(side="left", padx=(6, 0))
         else:
             if btn and btn.winfo_exists():
                 btn.pack_forget()
