@@ -10,7 +10,10 @@ _VAL_FONT = ("Helvetica", 10)
 _BTN      = dict(fg="white", relief="flat", font=("Helvetica", 9, "bold"),
                  padx=10, pady=4, cursor="hand2", activeforeground="white")
 
-_DETAIL_VIEWS = ("PARTIES", "EVENTS", "DOCUMENTS", "TIME", "NOTES")
+_DETAIL_VIEWS = ("PARTIES", "EVENTS", "DOCUMENTS", "TIME", "NOTES", "TASKS")
+
+_TASK_PRIORITIES = ["High", "Medium", "Low"]
+_TASK_STATUSES   = ["Open", "In Progress", "Completed", "On Hold"]
 
 
 class LegalSlice:
@@ -121,6 +124,18 @@ class LegalSlice:
                 author        TEXT NOT NULL DEFAULT '',
                 note_body     TEXT NOT NULL DEFAULT '',
                 FOREIGN KEY (matter_id) REFERENCES leg_matters(matter_id)
+            );
+            CREATE TABLE IF NOT EXISTS leg_tasks (
+                task_id            INTEGER PRIMARY KEY AUTOINCREMENT,
+                matter_id          INTEGER NOT NULL,
+                assigned_to_peo_id INTEGER,
+                assigned_by        TEXT NOT NULL DEFAULT '',
+                due_date           TEXT NOT NULL DEFAULT '',
+                priority           TEXT NOT NULL DEFAULT 'Medium',
+                task_status        TEXT NOT NULL DEFAULT 'Open',
+                description        TEXT NOT NULL DEFAULT '',
+                FOREIGN KEY (matter_id)          REFERENCES leg_matters(matter_id),
+                FOREIGN KEY (assigned_to_peo_id) REFERENCES peo(peo_id)
             );
         """)
         _seed = [
@@ -401,7 +416,7 @@ class LegalSlice:
         conn = None
         try:
             conn = self._db(); cur = conn.cursor()
-            for tbl in ("leg_matter_parties","leg_events","leg_documents","leg_time","leg_notes"):
+            for tbl in ("leg_matter_parties","leg_events","leg_documents","leg_time","leg_notes","leg_tasks"):
                 cur.execute(f"DELETE FROM {tbl} WHERE matter_id=?", (self._leg_edit_id,))
             cur.execute("DELETE FROM leg_matters WHERE matter_id=? AND owner_user_id=?",
                         (self._leg_edit_id, self.get_active_owner_user()))
@@ -540,6 +555,7 @@ class LegalSlice:
             "DOCUMENTS": self._legd_build_documents,
             "TIME":      self._legd_build_time,
             "NOTES":     self._legd_build_notes,
+            "TASKS":     self._legd_build_tasks,
         }[view_name](self._legd_content)
 
     # -------------------------------------------------- PARTIES sub-view
@@ -1193,3 +1209,174 @@ class LegalSlice:
             iid = self._legd_n_tree.insert("","end",
                 values=(row[1] or "", row[2] or "", body_preview))
             self._legd_n_tree_map[iid] = row[0]
+
+    # -------------------------------------------------- TASKS sub-view
+
+    def _legd_build_tasks(self, parent):
+        self._legd_tk_assignee_var = tk.StringVar()
+        self._legd_tk_priority_var = tk.StringVar(value="Medium")
+        self._legd_tk_status_var   = tk.StringVar(value="Open")
+        self._legd_tk_due_var      = tk.StringVar()
+        self._legd_tk_desc_var     = tk.StringVar()
+        self._legd_tk_status_bar   = tk.StringVar(value="Assign a task to a paralegal.")
+
+        # Build assignee list from peo table
+        clients     = self._leg_load_clients()
+        client_lbls = [f"{r[1]} (#{r[0]})" for r in clients]
+        self._legd_tk_client_map = {f"{r[1]} (#{r[0]})": r[0] for r in clients}
+
+        assigned_by = str(getattr(self, "session_user", "") or "")
+
+        z1 = tk.LabelFrame(parent, text="Zone 1 | Task Assignment",
+                           bg=_BG, fg=_LINE, font=("Helvetica", 10, "bold"))
+        z1.pack(fill="x", padx=8, pady=(0, 4))
+        fr = tk.Frame(z1, bg=_BG); fr.pack(fill="x", padx=8, pady=(6, 4))
+
+        # Assign To (paralegal from peo)
+        assignee_col = self._leg_col(fr, "Assign To (Paralegal)")
+        self._leg_cb(assignee_col, self._legd_tk_assignee_var, client_lbls, width=20)
+        if not client_lbls:
+            tk.Label(assignee_col, text="(add contacts first)",
+                     bg=_BG, fg="#7fb3d3", font=_LBL_FONT).pack(anchor="w")
+        self._leg_sep(fr)
+
+        # Priority
+        self._leg_cb(self._leg_col(fr, "Priority"), self._legd_tk_priority_var,
+                     _TASK_PRIORITIES, width=8)
+        self._leg_sep(fr)
+
+        # Status
+        self._leg_cb(self._leg_col(fr, "Status"), self._legd_tk_status_var,
+                     _TASK_STATUSES, width=10)
+        self._leg_sep(fr)
+
+        # Due Date
+        due_col = self._leg_col(fr, "Due Date")
+        self._leg_entry(due_col, self._legd_tk_due_var, width=12)
+        self._leg_datepick(due_col, self._legd_tk_due_var)
+        self._leg_sep(fr)
+
+        # Description
+        desc_entry = self._leg_entry(
+            self._leg_col(fr, "Description"), self._legd_tk_desc_var, width=30)
+
+        # Assigned-by label (read-only, shows current user)
+        by_col = self._leg_col(fr, "Assigned By")
+        tk.Label(by_col, text=assigned_by or "—",
+                 bg=_BG, fg="#7fb3d3", font=_VAL_FONT).pack(anchor="w")
+
+        self._leg_crud_bar(z1, self._legd_tk_save, "_legd_tk_del_btn",
+                           self._legd_tk_clear, self._legd_tk_status_bar)
+        self._legd_tk_del_btn.config(command=self._legd_tk_delete)
+
+        self.bind_enter_navigation([desc_entry], on_submit=self._legd_tk_save)
+
+        z3 = tk.LabelFrame(parent, text="Zone 3 | Tasks",
+                           bg=_BG, fg=_LINE, font=("Helvetica", 10, "bold"))
+        z3.pack(fill="both", expand=True, padx=8, pady=(0, 6))
+        self._legd_tk_tree = self._leg_treeview(
+            z3, "LegTasks",
+            ("assignee","priority","status","due","assigned_by","desc"),
+            ("Assigned To","Priority","Status","Due Date","Assigned By","Description"),
+            (160, 70, 90, 90, 100, 240), "desc", self._legd_tk_on_select)
+        self._legd_tk_tree_map = {}
+        self._legd_tk_refresh()
+
+    def _legd_tk_save(self):
+        assignee_key = self._legd_tk_assignee_var.get().strip()
+        desc         = self._legd_tk_desc_var.get().strip()
+        if not desc:
+            self._legd_tk_status_bar.set("Description is required."); return
+        peo_id      = self._legd_tk_client_map.get(assignee_key) if assignee_key else None
+        assigned_by = str(getattr(self, "session_user", "") or "")
+        conn = None
+        try:
+            conn = self._db(); cur = conn.cursor()
+            vals = (self._legd_matter_id, peo_id, assigned_by,
+                    self._legd_tk_due_var.get().strip(),
+                    self._legd_tk_priority_var.get().strip(),
+                    self._legd_tk_status_var.get().strip(),
+                    desc)
+            if self._legd_edit_id is None:
+                cur.execute(
+                    "INSERT INTO leg_tasks (matter_id,assigned_to_peo_id,assigned_by,"
+                    "due_date,priority,task_status,description) VALUES (?,?,?,?,?,?,?)", vals)
+                self._legd_tk_status_bar.set("Task assigned.")
+            else:
+                cur.execute(
+                    "UPDATE leg_tasks SET assigned_to_peo_id=?,assigned_by=?,due_date=?,"
+                    "priority=?,task_status=?,description=? WHERE task_id=?",
+                    vals[1:] + (self._legd_edit_id,))
+                self._legd_tk_status_bar.set("Task updated.")
+            conn.commit(); cur.close(); conn.close()
+        except Exception as e:
+            self.log_error(f"_legd_tk_save: {e}")
+            try: conn.close()
+            except Exception: pass
+            self._legd_tk_status_bar.set("Save failed."); return
+        self._legd_tk_clear(); self._legd_tk_refresh()
+
+    def _legd_tk_delete(self):
+        if self._legd_edit_id is None: return
+        if not messagebox.askyesno("Confirm", "Delete this task?"): return
+        conn = None
+        try:
+            conn = self._db(); cur = conn.cursor()
+            cur.execute("DELETE FROM leg_tasks WHERE task_id=?", (self._legd_edit_id,))
+            conn.commit(); cur.close(); conn.close()
+        except Exception as e:
+            self.log_error(f"_legd_tk_delete: {e}")
+            try: conn.close()
+            except Exception: pass
+            return
+        self._legd_tk_clear(); self._legd_tk_refresh()
+
+    def _legd_tk_clear(self):
+        self._legd_edit_id = None
+        self._legd_tk_assignee_var.set("")
+        self._legd_tk_priority_var.set("Medium")
+        self._legd_tk_status_var.set("Open")
+        self._legd_tk_due_var.set("")
+        self._legd_tk_desc_var.set("")
+        self._legd_tk_del_btn.config(state="disabled")
+
+    def _legd_tk_on_select(self, _e=None):
+        sel = self._legd_tk_tree.selection()
+        if not sel: return
+        tid = self._legd_tk_tree_map.get(sel[0])
+        if tid is None: return
+        rows = self._leg_qrows(
+            "SELECT t.task_id,p.name,t.assigned_to_peo_id,t.assigned_by,"
+            "t.due_date,t.priority,t.task_status,t.description "
+            "FROM leg_tasks t LEFT JOIN peo p ON p.peo_id=t.assigned_to_peo_id "
+            "WHERE t.task_id=?", (tid,))
+        if not rows: return
+        row = rows[0]
+        self._legd_edit_id = row[0]
+        if row[1] and row[2]:
+            key = f"{row[1]} (#{row[2]})"
+            if key in self._legd_tk_client_map:
+                self._legd_tk_assignee_var.set(key)
+        self._legd_tk_due_var.set(row[4] or "")
+        if row[5]: self._legd_tk_priority_var.set(row[5])
+        if row[6]: self._legd_tk_status_var.set(row[6])
+        self._legd_tk_desc_var.set(row[7] or "")
+        self._legd_tk_del_btn.config(state="normal")
+        self._legd_tk_status_bar.set("Loaded for editing.")
+
+    def _legd_tk_refresh(self):
+        if not hasattr(self, "_legd_tk_tree"): return
+        self._legd_tk_tree_map = {}
+        self._legd_tk_tree.delete(*self._legd_tk_tree.get_children())
+        rows = self._leg_qrows(
+            "SELECT t.task_id,COALESCE(p.name,'Unassigned'),t.priority,"
+            "t.task_status,t.due_date,t.assigned_by,t.description "
+            "FROM leg_tasks t LEFT JOIN peo p ON p.peo_id=t.assigned_to_peo_id "
+            "WHERE t.matter_id=? "
+            "ORDER BY CASE t.priority WHEN 'High' THEN 1 WHEN 'Medium' THEN 2 ELSE 3 END,"
+            "t.due_date ASC", (self._legd_matter_id,))
+        for row in rows:
+            iid = self._legd_tk_tree.insert("","end",
+                values=(row[1], row[2] or "", row[3] or "", row[4] or "",
+                        row[5] or "", row[6] or ""))
+            self._legd_tk_tree_map[iid] = row[0]
