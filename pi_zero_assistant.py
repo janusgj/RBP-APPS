@@ -270,6 +270,9 @@ class JAIE_Master_System:
             ('ite', 'ite_type_id'): ('qualifiers:ite:Type', 'qualifier_text'),
             ('ite', 'ite_cat_id'): ('qualifiers:ite:Category', 'qualifier_text'),
             ('notes_ledger', 'note_type_id'): ('qualifiers:notes_ledger:Type', 'qualifier_text'),
+            ('job', 'job_type_id'): ('qualifiers:job:Type', 'qualifier_text'),
+            ('job', 'job_cat_id'): ('qualifiers:job:Category', 'qualifier_text'),
+            ('job', 'peo_id'): ('peo', 'name'),
             # General fallback mappings if table-specific mapping is absent
             (None, 'status_id'): ('q_status', 'q_status_name'),
             (None, 'region_id'): ('q_regions', 'q_region_name'),
@@ -2855,6 +2858,7 @@ class JAIE_Master_System:
             ("People", ["peo"]),
             ("Places", ["pla"]),
             ("Things", ["ite"]),
+            ("Jobs", ["job"]),
             ("Combo Boxes (qualifiers)", ["qualifiers"]),
             ("Install FeatherPad + Browser (Optional)", ["__install_optional_apps__"]),
             ("Format Backup drive", ["__format_backup_drive__"]),
@@ -9489,7 +9493,7 @@ class JAIE_Master_System:
     def ensure_sqlite_record_maintenance_schema(self):
         """Ensure the SQLite DB and core maintenance tables exist."""
         if getattr(self, "_sqlite_schema_ready", False):
-            if self.table_exists("qualifiers") and self.table_exists("peo") and self.table_exists("pla") and self.table_exists("ite"):
+            if self.table_exists("qualifiers") and self.table_exists("peo") and self.table_exists("pla") and self.table_exists("ite") and self.table_exists("job"):
                 return True
             self._sqlite_schema_ready = False
 
@@ -9664,6 +9668,34 @@ class JAIE_Master_System:
                 """
             )
 
+            cursor.execute(
+                """
+                CREATE TABLE IF NOT EXISTS job (
+                    job_id        INTEGER PRIMARY KEY AUTOINCREMENT,
+                    owner_user_id TEXT,
+                    job_type_id   INTEGER REFERENCES qualifiers(qualifier_id),
+                    job_cat_id    INTEGER REFERENCES qualifiers(qualifier_id),
+                    peo_id        INTEGER REFERENCES peo(peo_id)
+                )
+                """
+            )
+
+            for parent_name, qualifier_kind, values in [
+                ("job", "Type",     ["New Construction", "Renovation", "Repair",
+                                     "Maintenance", "Inspection", "Consultation"]),
+                ("job", "Category", ["Residential", "Commercial", "Industrial", "Government"]),
+            ]:
+                cursor.execute(
+                    "SELECT COUNT(*) FROM qualifiers WHERE parent_table=? AND qualifier_kind=?",
+                    (parent_name, qualifier_kind)
+                )
+                if int((cursor.fetchone() or (0,))[0] or 0) == 0:
+                    cursor.executemany(
+                        "INSERT OR IGNORE INTO qualifiers "
+                        "(parent_table, qualifier_kind, qualifier_text) VALUES (?,?,?)",
+                        [(parent_name, qualifier_kind, v) for v in values]
+                    )
+
             for notes_table in ("peo", "pla", "ite"):
                 cursor.execute(f"PRAGMA table_info({notes_table})")
                 notes_cols = {str(row[1]).lower() for row in cursor.fetchall()}
@@ -9671,7 +9703,7 @@ class JAIE_Master_System:
                     cursor.execute(f"ALTER TABLE {notes_table} DROP COLUMN notes")
 
             owner_seed = self.get_active_owner_user()
-            for scoped_table in ("peo", "pla", "ite"):
+            for scoped_table in ("peo", "pla", "ite", "job"):
                 cursor.execute(f"PRAGMA table_info({scoped_table})")
                 scoped_cols = {str(row[1]).lower() for row in cursor.fetchall()}
                 if "owner_user_id" not in scoped_cols:
@@ -9967,7 +9999,7 @@ class JAIE_Master_System:
         return owner or "SYSTEM"
 
     def is_owner_scoped_table(self, table_name):
-        return str(table_name or "").strip().lower() in ("peo", "pla", "ite")
+        return str(table_name or "").strip().lower() in ("peo", "pla", "ite", "job")
 
     def is_record_advanced_visible(self):
         return bool(getattr(self, "record_show_advanced", False))
@@ -14069,6 +14101,8 @@ class JAIE_Master_System:
             return "Type"
         if fname_lc.endswith("_cat_id") or fname_lc in ("cat_id", "category_id"):
             return "Category"
+        if fname_lc == "peo_id":
+            return "Name"
         return fname
 
     def get_record_form_field_wraplength(self, table_name, field_name):
@@ -14078,7 +14112,7 @@ class JAIE_Master_System:
     def get_record_form_num_cols(self, table_name):
         """Return column count for Zone 1 record form layout."""
         table_lc = str(table_name or "").strip().lower()
-        if table_lc in ("peo", "pla", "ite"):
+        if table_lc in ("peo", "pla", "ite", "job"):
             return 6
         if table_lc == "qualifiers":
             return 3
@@ -14390,13 +14424,14 @@ class JAIE_Master_System:
         self.log_debug(f"load_fk_reference_data: complete tables={list(self.fk_reference_data.keys())}")
 
     def get_qualifier_parent_table_options(self):
-        return ["peo", "pla", "ite"]
+        return ["peo", "pla", "ite", "job"]
 
     def get_qualifier_kind_options(self, parent_table):
         mapping = {
             "peo": ["Type", "Category"],
             "pla": ["Type", "Category"],
             "ite": ["Type", "Category"],
+            "job": ["Type", "Category"],
         }
         return mapping.get(str(parent_table).strip().lower(), ["Type", "Category"])
 
