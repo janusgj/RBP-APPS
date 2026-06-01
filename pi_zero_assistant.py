@@ -13446,6 +13446,7 @@ class JAIE_Master_System:
             ("People", "peo"),
             ("Places", "pla"),
             ("Things", "ite"),
+            ("Jobs", "job"),
             ("Qualifiers", "qualifiers"),
         ]
         rows = []
