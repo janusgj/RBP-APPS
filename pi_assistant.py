@@ -76,7 +76,7 @@ RECENT_CONTACT_LOOKBACK_DAYS = 120
 
 class SingleInstanceLock:
     """Process lock to ensure only one app instance runs at a time."""
-    def __init__(self, lock_name="pi_zero_assistant.lock"):
+    def __init__(self, lock_name="pi_assistant.lock"):
         self.lock_path = os.path.join(tempfile.gettempdir(), lock_name)
         self.lock_file = None
 
@@ -3637,7 +3637,7 @@ class JAIE_Master_System:
 
         app_root = os.path.dirname(os.path.abspath(__file__))
         required_clone_files = [
-            os.path.join(app_root, "pi_zero_assistant.py"),
+            os.path.join(app_root, "pi_assistant.py"),
             os.path.join(app_root, "zero_pi_assistant.py"),
             os.path.join(app_root, "zero_owner_registration.json"),
         ]
@@ -13316,7 +13316,7 @@ class JAIE_Master_System:
         dest_user = "user"
         dest_host = "192.168.4.59"
         dest_ssh_host = "pi3b"
-        dest_path = "/home/user/AISS/Alamode/PI_Zero_Assistant/pi_zero_assistant.py"
+        dest_path = "/home/user/AISS/Alamode/PI_Zero_Assistant/pi_assistant.py"
         confirmed = messagebox.askyesno(
             "Push to Pi 3B",
             f"This will copy the current source file to Pi 3B:\n\n"

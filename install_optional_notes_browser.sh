@@ -175,7 +175,7 @@ find_app_root() {
 
   local c
   for c in "${candidates[@]}"; do
-    if [[ -d "$c" && ( -f "$c/pi_zero_assistant.py" || -f "$c/alamode_personal_assistant.py" ) ]]; then
+    if [[ -d "$c" && ( -f "$c/pi_assistant.py" || -f "$c/alamode_personal_assistant.py" ) ]]; then
       printf "%s\n" "$c"
       return 0
     fi

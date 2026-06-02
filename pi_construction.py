@@ -4,9 +4,9 @@ import os
 import tkinter as tk
 from tkinter import messagebox
 
-import pi_zero_assistant
-pi_zero_assistant.COMPANY_NAME = "Pi CONSTRUCTION ASSISTANT"
-from pi_zero_assistant import JAIE_Master_System, SingleInstanceLock
+import pi_assistant
+pi_assistant.COMPANY_NAME = "Pi CONSTRUCTION ASSISTANT"
+from pi_assistant import JAIE_Master_System, SingleInstanceLock
 
 
 def _build_app_class():

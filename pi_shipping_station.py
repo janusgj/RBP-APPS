@@ -22,13 +22,12 @@ import tkinter as tk
 from tkinter import messagebox, ttk
 
 # ── Variant map ───────────────────────────────────────────────────────────────
-# Update app_entry / app_db when the base files are renamed:
-#   pi_zero_assistant.py  → pi_assistant.py   (pi_assistant.db)
+# Update app_entry / app_db when the construction file is renamed:
 #   pi_construction.py    → pi_construction_assistant.py
 VARIANTS = {
     "assistant": {
         "label":        "PI ASSISTANT",
-        "app_entry":    "pi_zero_assistant.py",
+        "app_entry":    "pi_assistant.py",
         "app_db":       "zero_pi_assistant.db",
         "display_name": "PI Assistant",
         "edition":      "General",

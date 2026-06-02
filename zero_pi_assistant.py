@@ -4,7 +4,7 @@ import os
 import tkinter as tk
 from tkinter import messagebox
 
-from pi_zero_assistant import JAIE_Master_System, SingleInstanceLock
+from pi_assistant import JAIE_Master_System, SingleInstanceLock
 
 
 def _build_app_class():
