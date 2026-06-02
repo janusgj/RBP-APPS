@@ -227,7 +227,8 @@ class JAIE_Master_System:
             self._star_items.append((star_id, warm))
 
     def _twinkle_stars(self):
-        # Animate star brightness
+        if not getattr(self, "star_canvas", None) or not self.star_canvas.winfo_exists():
+            return
         for star_id, warm in self._star_items:
             if (self._star_twinkle_phase % 20) < 10:
                 color = "#fffbe7" if warm else "#e0eaff"
