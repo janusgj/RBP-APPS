@@ -36,6 +36,7 @@ class LegalSlice:
     # ================================================================== schema
 
     def _leg_ensure_schema(self):
+        self.ensure_sqlite_record_maintenance_schema()
         conn = self._db()
         cur  = conn.cursor()
         cur.executescript("""
@@ -162,11 +163,14 @@ class LegalSlice:
                 pass  # column already exists
 
         # Seed Attorney + Paralegal as peo Category qualifiers
-        for _cat in ("Attorney", "Paralegal"):
-            cur.execute(
-                "INSERT OR IGNORE INTO qualifiers (parent_table, qualifier_kind, qualifier_text)"
-                " VALUES ('peo','Category',?)", (_cat,))
-        conn.commit()
+        try:
+            for _cat in ("Attorney", "Paralegal"):
+                cur.execute(
+                    "INSERT OR IGNORE INTO qualifiers (parent_table, qualifier_kind, qualifier_text)"
+                    " VALUES ('peo','Category',?)", (_cat,))
+            conn.commit()
+        except Exception:
+            pass
 
         _seed = [
             ("q_case_types",  "type_name",  ["Criminal","Civil","Family","Corporate","Real Estate"]),
