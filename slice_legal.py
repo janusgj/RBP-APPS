@@ -149,12 +149,24 @@ class LegalSlice:
                 FOREIGN KEY (assigned_to_peo_id) REFERENCES peo(peo_id)
             );
         """)
-        # Migration: add note_type_id to leg_notes if not present
-        try:
-            cur.execute("ALTER TABLE leg_notes ADD COLUMN note_type_id INTEGER")
-            conn.commit()
-        except Exception:
-            pass  # column already exists
+        # Migrations
+        for _migration_sql in (
+            "ALTER TABLE leg_notes ADD COLUMN note_type_id INTEGER",
+            "ALTER TABLE leg_matters ADD COLUMN attorney_peo_id INTEGER REFERENCES peo(peo_id)",
+            "ALTER TABLE leg_matters ADD COLUMN paralegal_peo_id INTEGER REFERENCES peo(peo_id)",
+        ):
+            try:
+                cur.execute(_migration_sql)
+                conn.commit()
+            except Exception:
+                pass  # column already exists
+
+        # Seed Attorney + Paralegal as peo Category qualifiers
+        for _cat in ("Attorney", "Paralegal"):
+            cur.execute(
+                "INSERT OR IGNORE INTO qualifiers (parent_table, qualifier_kind, qualifier_text)"
+                " VALUES ('peo','Category',?)", (_cat,))
+        conn.commit()
 
         _seed = [
             ("q_case_types",  "type_name",  ["Criminal","Civil","Family","Corporate","Real Estate"]),
@@ -209,6 +221,20 @@ class LegalSlice:
             (owner,),
         )
 
+    def _leg_load_employees_by_category(self, category):
+        """Return (peo_id, name, email) for Employee peo records with the given category."""
+        return self._leg_qrows(
+            "SELECT p.peo_id, p.name, COALESCE(p.email,'') FROM peo p "
+            "WHERE p.peo_type_id = ("
+            "  SELECT qualifier_id FROM qualifiers"
+            "  WHERE parent_table='peo' AND qualifier_kind='Type' AND qualifier_text='Employee' LIMIT 1"
+            ") AND p.peo_cat_id = ("
+            "  SELECT qualifier_id FROM qualifiers"
+            "  WHERE parent_table='peo' AND qualifier_kind='Category' AND qualifier_text=? LIMIT 1"
+            ") AND TRIM(COALESCE(p.name,''))<>'' ORDER BY p.name COLLATE NOCASE",
+            (category,)
+        )
+
     def _leg_cb(self, parent, var, values, width=14):
         cb = ttk.Combobox(parent, textvariable=var, values=values,
                           state="readonly", width=width, foreground="black")
@@ -237,9 +263,11 @@ class LegalSlice:
     def _leg_sep(self, row_frame):
         tk.Frame(row_frame, bg=_LINE, width=1).pack(side="left", fill="y", padx=(0, 10))
 
-    def _leg_crud_bar(self, parent, save_cmd, delete_attr, clear_cmd, status_var):
+    def _leg_crud_bar(self, parent, save_cmd, delete_attr, clear_cmd, status_var, bar_attr=None):
         bar = tk.Frame(parent, bg=_BG)
         bar.pack(fill="x", padx=10, pady=(0, 8))
+        if bar_attr:
+            setattr(self, bar_attr, bar)
         tk.Button(bar, text="SAVE", command=save_cmd,
                   bg="#1e8449", **_BTN).pack(side="left", padx=(0, 6))
         del_btn = tk.Button(bar, text="DELETE", command=lambda: None,
@@ -285,19 +313,25 @@ class LegalSlice:
         self.current_screen_id = "LEGAL_MATTERS"
         self._leg_ensure_schema()
 
-        self._leg_edit_id    = None
-        self._leg_tree_map   = {}
-        self._leg_type_map   = {}
-        self._leg_status_map = {}
-        self._leg_client_map = {}
+        self._leg_edit_id       = None
+        self._leg_tree_map      = {}
+        self._leg_type_map      = {}
+        self._leg_status_map    = {}
+        self._leg_client_map    = {}
+        self._leg_attorney_map  = {}
+        self._leg_paralegal_map = {}
+        self._leg_attorney_email_map  = {}
+        self._leg_paralegal_email_map = {}
 
-        self._leg_type_var   = tk.StringVar()
-        self._leg_client_var = tk.StringVar()
-        self._leg_matter_var = tk.StringVar()
-        self._leg_status_var = tk.StringVar()
-        self._leg_date_var   = tk.StringVar()
-        self._leg_notes_var  = tk.StringVar()
-        self._leg_status_bar = tk.StringVar(value="Select a case type to begin.")
+        self._leg_type_var      = tk.StringVar()
+        self._leg_client_var    = tk.StringVar()
+        self._leg_matter_var    = tk.StringVar()
+        self._leg_status_var    = tk.StringVar()
+        self._leg_date_var      = tk.StringVar()
+        self._leg_notes_var     = tk.StringVar()
+        self._leg_attorney_var  = tk.StringVar()
+        self._leg_paralegal_var = tk.StringVar()
+        self._leg_status_bar    = tk.StringVar(value="Select a case type to begin.")
 
         types = self._leg_load_types()
         type_names = [r[1] for r in types]
@@ -317,6 +351,20 @@ class LegalSlice:
         client_labels = [f"{r[1]} (#{r[0]})" for r in clients]
         for r in clients:
             self._leg_client_map[f"{r[1]} (#{r[0]})"] = r[0]
+
+        attorneys = self._leg_load_employees_by_category("Attorney")
+        attorney_labels = [f"{r[1]} (#{r[0]})" for r in attorneys]
+        for r in attorneys:
+            lbl = f"{r[1]} (#{r[0]})"
+            self._leg_attorney_map[lbl] = r[0]
+            self._leg_attorney_email_map[lbl] = r[2]
+
+        paralegals = self._leg_load_employees_by_category("Paralegal")
+        paralegal_labels = [f"{r[1]} (#{r[0]})" for r in paralegals]
+        for r in paralegals:
+            lbl = f"{r[1]} (#{r[0]})"
+            self._leg_paralegal_map[lbl] = r[0]
+            self._leg_paralegal_email_map[lbl] = r[2]
 
         shell = tk.Frame(self.root, bg=_BG)
         shell.pack(expand=True, fill="both")
@@ -358,6 +406,31 @@ class LegalSlice:
         notes_col = self._leg_col(fr, "Notes")
         notes_entry = self._leg_entry(notes_col, self._leg_notes_var, width=22)
 
+        # Row 2: Attorney + Paralegal
+        fr2 = tk.Frame(z1, bg=_BG)
+        fr2.pack(fill="x", padx=10, pady=(0, 6))
+
+        atty_col = self._leg_col(fr2, "Attorney")
+        self._leg_cb(atty_col, self._leg_attorney_var, attorney_labels, width=20)
+        atty_email_btn = tk.Button(
+            atty_col, text="EMAIL",
+            command=lambda: self._send_email_to_address(
+                self._leg_attorney_email_map.get(self._leg_attorney_var.get().strip(), "")),
+            bg="#1f5f8b", fg="white", relief="flat",
+            font=("Helvetica", 8, "bold"), padx=6, pady=2, cursor="hand2")
+        atty_email_btn.pack(anchor="w", pady=(2, 0))
+        self._leg_sep(fr2)
+
+        para_col = self._leg_col(fr2, "Paralegal")
+        self._leg_cb(para_col, self._leg_paralegal_var, paralegal_labels, width=20)
+        para_email_btn = tk.Button(
+            para_col, text="EMAIL",
+            command=lambda: self._send_email_to_address(
+                self._leg_paralegal_email_map.get(self._leg_paralegal_var.get().strip(), "")),
+            bg="#1f5f8b", fg="white", relief="flat",
+            font=("Helvetica", 8, "bold"), padx=6, pady=2, cursor="hand2")
+        para_email_btn.pack(anchor="w", pady=(2, 0))
+
         crud = tk.Frame(z1, bg=_BG)
         crud.pack(fill="x", padx=10, pady=(0, 8))
         tk.Button(crud, text="SAVE", command=self._leg_save,
@@ -385,9 +458,9 @@ class LegalSlice:
         z3.pack(fill="both", expand=True, padx=16, pady=(0, 10))
         self._leg_tree = self._leg_treeview(
             z3, "LegMatters",
-            ("type","client","matter","status","court_date"),
-            ("Case Type","Client","Matter #","Status","Court Date"),
-            (110, 200, 100, 90, 100), "client", self._leg_on_select,
+            ("type","client","matter","status","court_date","attorney","paralegal"),
+            ("Case Type","Client","Matter #","Status","Court Date","Attorney","Paralegal"),
+            (100, 160, 90, 80, 90, 140, 140), "client", self._leg_on_select,
         )
         self._leg_refresh_tree()
 
@@ -397,36 +470,43 @@ class LegalSlice:
         self.show_matter_detail_screen(self._leg_edit_id)
 
     def _leg_save(self):
-        type_name   = self._leg_type_var.get().strip()
-        client_key  = self._leg_client_var.get().strip()
-        matter_num  = self._leg_matter_var.get().strip()
-        status_name = self._leg_status_var.get().strip()
-        court_date  = self._leg_date_var.get().strip()
-        notes       = self._leg_notes_var.get().strip()
+        type_name    = self._leg_type_var.get().strip()
+        client_key   = self._leg_client_var.get().strip()
+        matter_num   = self._leg_matter_var.get().strip()
+        status_name  = self._leg_status_var.get().strip()
+        court_date   = self._leg_date_var.get().strip()
+        notes        = self._leg_notes_var.get().strip()
+        attorney_key = self._leg_attorney_var.get().strip()
+        paralegal_key= self._leg_paralegal_var.get().strip()
         if not type_name:
             self._leg_status_bar.set("Select a case type."); return
         if not matter_num:
             self._leg_status_bar.set("Matter number is required."); return
-        type_id   = self._leg_type_map.get(type_name)
-        status_id = self._leg_status_map.get(status_name)
-        peo_id    = self._leg_client_map.get(client_key) if client_key else None
-        owner     = self.get_active_owner_user()
-        now       = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        type_id        = self._leg_type_map.get(type_name)
+        status_id      = self._leg_status_map.get(status_name)
+        peo_id         = self._leg_client_map.get(client_key) if client_key else None
+        attorney_id    = self._leg_attorney_map.get(attorney_key) if attorney_key else None
+        paralegal_id   = self._leg_paralegal_map.get(paralegal_key) if paralegal_key else None
+        owner          = self.get_active_owner_user()
+        now            = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         conn = None
         try:
             conn = self._db(); cur = conn.cursor()
             if self._leg_edit_id is None:
                 cur.execute(
                     "INSERT INTO leg_matters (owner_user_id,type_id,peo_id,matter_number,"
-                    "status_id,court_date,notes,created_at) VALUES (?,?,?,?,?,?,?,?)",
-                    (owner,type_id,peo_id,matter_num,status_id,court_date,notes,now))
+                    "status_id,court_date,notes,attorney_peo_id,paralegal_peo_id,created_at)"
+                    " VALUES (?,?,?,?,?,?,?,?,?,?)",
+                    (owner,type_id,peo_id,matter_num,status_id,court_date,notes,
+                     attorney_id,paralegal_id,now))
                 self._leg_status_bar.set(f"Saved — {matter_num}")
             else:
                 cur.execute(
                     "UPDATE leg_matters SET type_id=?,peo_id=?,matter_number=?,"
-                    "status_id=?,court_date=?,notes=? WHERE matter_id=? AND owner_user_id=?",
+                    "status_id=?,court_date=?,notes=?,attorney_peo_id=?,paralegal_peo_id=?"
+                    " WHERE matter_id=? AND owner_user_id=?",
                     (type_id,peo_id,matter_num,status_id,court_date,notes,
-                     self._leg_edit_id,owner))
+                     attorney_id,paralegal_id,self._leg_edit_id,owner))
                 self._leg_status_bar.set(f"Updated — {matter_num}")
             conn.commit(); cur.close(); conn.close()
         except Exception as e:
@@ -461,6 +541,7 @@ class LegalSlice:
         self._leg_edit_id = None
         self._leg_client_var.set(""); self._leg_matter_var.set("")
         self._leg_date_var.set(""); self._leg_notes_var.set("")
+        self._leg_attorney_var.set(""); self._leg_paralegal_var.set("")
         self._leg_del_btn.config(state="disabled")
         self._leg_open_btn.config(state="disabled")
         if hasattr(self, "_leg_tree"):
@@ -474,11 +555,14 @@ class LegalSlice:
         if matter_id is None: return
         rows = self._leg_qrows(
             "SELECT m.matter_id,t.type_name,p.name,m.peo_id,m.matter_number,"
-            "s.status_name,m.court_date,m.notes "
+            "s.status_name,m.court_date,m.notes,m.attorney_peo_id,m.paralegal_peo_id,"
+            "atty.name,para.name "
             "FROM leg_matters m "
             "LEFT JOIN q_case_types t  ON t.type_id=m.type_id "
             "LEFT JOIN q_case_status s ON s.status_id=m.status_id "
             "LEFT JOIN peo p           ON p.peo_id=m.peo_id "
+            "LEFT JOIN peo atty        ON atty.peo_id=m.attorney_peo_id "
+            "LEFT JOIN peo para        ON para.peo_id=m.paralegal_peo_id "
             "WHERE m.matter_id=?", (matter_id,))
         if not rows: return
         row = rows[0]
@@ -491,6 +575,12 @@ class LegalSlice:
         if row[5]: self._leg_status_var.set(row[5])
         self._leg_date_var.set(row[6] or "")
         self._leg_notes_var.set(row[7] or "")
+        if row[8] and row[10]:
+            key = f"{row[10]} (#{row[8]})"
+            if key in self._leg_attorney_map: self._leg_attorney_var.set(key)
+        if row[9] and row[11]:
+            key = f"{row[11]} (#{row[9]})"
+            if key in self._leg_paralegal_map: self._leg_paralegal_var.set(key)
         self._leg_del_btn.config(state="normal")
         self._leg_open_btn.config(state="normal")
         self._leg_status_bar.set("Loaded — Save to update or OPEN MATTER for sub-records.")
@@ -502,16 +592,20 @@ class LegalSlice:
         owner = self.get_active_owner_user()
         rows = self._leg_qrows(
             "SELECT m.matter_id,t.type_name,COALESCE(p.name,'—'),"
-            "m.matter_number,s.status_name,m.court_date "
+            "m.matter_number,s.status_name,m.court_date,"
+            "COALESCE(atty.name,'—'),COALESCE(para.name,'—') "
             "FROM leg_matters m "
             "LEFT JOIN q_case_types t  ON t.type_id=m.type_id "
             "LEFT JOIN q_case_status s ON s.status_id=m.status_id "
             "LEFT JOIN peo p           ON p.peo_id=m.peo_id "
+            "LEFT JOIN peo atty        ON atty.peo_id=m.attorney_peo_id "
+            "LEFT JOIN peo para        ON para.peo_id=m.paralegal_peo_id "
             "WHERE m.owner_user_id=? ORDER BY m.matter_id DESC", (owner,))
         for row in rows:
-            matter_id,type_name,client,matter_num,status,court_date = row
+            matter_id,type_name,client,matter_num,status,court_date,attorney,paralegal = row
             iid = self._leg_tree.insert("","end",
-                values=(type_name or "—",client,matter_num,status or "—",court_date or ""))
+                values=(type_name or "—",client,matter_num,status or "—",
+                        court_date or "",attorney,paralegal))
             self._leg_tree_map[iid] = matter_id
 
     # ============================================================ MATTER DETAIL
@@ -617,8 +711,16 @@ class LegalSlice:
         self._leg_entry(self._leg_col(fr, "Notes"), self._legd_p_notes_var, width=24)
 
         self._leg_crud_bar(z1, self._legd_p_save, "_legd_p_del_btn",
-                           self._legd_p_clear, self._legd_p_status_var)
+                           self._legd_p_clear, self._legd_p_status_var,
+                           bar_attr="_legd_p_crud_bar")
         self._legd_p_del_btn.config(command=self._legd_p_delete)
+        self._legd_p_email_btn = tk.Button(
+            self._legd_p_crud_bar, text="EMAIL PARTY",
+            command=self._legd_p_email,
+            bg="#1f5f8b", fg="white", relief="flat",
+            font=("Helvetica", 9, "bold"), padx=10, pady=4,
+            cursor="hand2", activeforeground="white", state="disabled")
+        self._legd_p_email_btn.pack(side="left", padx=(6, 0))
 
         z3 = tk.LabelFrame(parent, text="Zone 3 | Parties",
                            bg=_BG, fg=_LINE, font=("Helvetica", 10, "bold"))
@@ -673,10 +775,21 @@ class LegalSlice:
             return
         self._legd_p_clear(); self._legd_p_refresh()
 
+    def _legd_p_email(self):
+        addr = str(getattr(self, "_legd_p_selected_email", "") or "").strip()
+        if not addr:
+            from tkinter import messagebox as _mb
+            _mb.showwarning("No Email", "This party has no email address on file.")
+            return
+        self._send_email_to_address(addr)
+
     def _legd_p_clear(self):
         self._legd_edit_id = None
+        self._legd_p_selected_email = ""
         self._legd_p_person_var.set(""); self._legd_p_notes_var.set("")
         self._legd_p_del_btn.config(state="disabled")
+        if hasattr(self, "_legd_p_email_btn"):
+            self._legd_p_email_btn.config(state="disabled")
 
     def _legd_p_on_select(self, _e=None):
         sel = self._legd_p_tree.selection()
@@ -684,7 +797,7 @@ class LegalSlice:
         pid = getattr(self, "_legd_p_tree_map", {}).get(sel[0])
         if pid is None: return
         rows = self._leg_qrows(
-            "SELECT lp.party_id,r.role_name,p.name,lp.peo_id,lp.notes "
+            "SELECT lp.party_id,r.role_name,p.name,lp.peo_id,lp.notes,COALESCE(p.email,'') "
             "FROM leg_matter_parties lp "
             "LEFT JOIN q_party_roles r ON r.role_id=lp.role_id "
             "LEFT JOIN peo p ON p.peo_id=lp.peo_id "
@@ -697,7 +810,10 @@ class LegalSlice:
             key = f"{row[2]} (#{row[3]})"
             if key in self._legd_p_client_map: self._legd_p_person_var.set(key)
         self._legd_p_notes_var.set(row[4] or "")
+        self._legd_p_selected_email = row[5]
         self._legd_p_del_btn.config(state="normal")
+        if hasattr(self, "_legd_p_email_btn"):
+            self._legd_p_email_btn.config(state="normal" if row[5] else "disabled")
         self._legd_p_status_var.set("Loaded for editing.")
 
     def _legd_p_refresh(self):
