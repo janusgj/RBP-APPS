@@ -48,8 +48,15 @@ def _build_app_class():
         except Exception as e:
             print(f"[ASSEMBLER] Error loading blade {module_name}.{class_name}: {e}")
 
+    _db_dir = os.path.dirname(os.path.abspath(__file__))
+
+    def _legal_get_sqlite_db_path(self):
+        return os.path.join(_db_dir, "legal_assistant.db")
+
     bases.append(JAIE_Master_System)
-    return type("AssembledApp", tuple(bases), {})
+    return type("AssembledApp", tuple(bases), {
+        "get_sqlite_db_path": _legal_get_sqlite_db_path,
+    })
 
 
 if __name__ == "__main__":
