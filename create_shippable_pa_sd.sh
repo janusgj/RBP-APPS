@@ -1983,6 +1983,12 @@ prompt_post_build_action() {
 }
 
 get_next_serial() {
+  # Honour a pre-generated serial from the shipping station so both
+  # the DB record and the PDF carry the same number.
+  if [[ -n "${AISS_SERIAL_NUMBER:-}" ]]; then
+    echo "$AISS_SERIAL_NUMBER"
+    return
+  fi
   local logfile="create_shippable_pa_sd.log"
   if [[ ! -f "$logfile" ]]; then
     echo 1
@@ -1999,6 +2005,17 @@ main() {
   fi
   parse_args "$@"
   configure_active_app_profile
+  # Shipping station overrides — allow explicit variant selection without
+  # modifying this script. Set via env vars on the sudo command line.
+  if [[ -n "${ZERO_APP_ENTRY:-}" ]]; then
+    ACTIVE_APP_ENTRY="$ZERO_APP_ENTRY"
+  fi
+  if [[ -n "${ZERO_APP_DB_NAME:-}" ]]; then
+    ACTIVE_APP_DB_NAME="$ZERO_APP_DB_NAME"
+  fi
+  if [[ -n "${ZERO_APP_DISPLAY_NAME:-}" ]]; then
+    ACTIVE_APP_DISPLAY_NAME="$ZERO_APP_DISPLAY_NAME"
+  fi
   validate_migration_configuration
   announce_install_mode
 
