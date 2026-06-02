@@ -2858,7 +2858,6 @@ class JAIE_Master_System:
             ("People", ["peo"]),
             ("Places", ["pla"]),
             ("Things", ["ite"]),
-            ("Jobs", ["job"]),
             ("Import Product Catalog (CSV)", ["__import_catalog_csv__"]),
             ("Combo Boxes (qualifiers)", ["qualifiers"]),
             ("Install FeatherPad + Browser (Optional)", ["__install_optional_apps__"]),
