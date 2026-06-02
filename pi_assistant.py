@@ -3638,7 +3638,7 @@ class JAIE_Master_System:
         app_root = os.path.dirname(os.path.abspath(__file__))
         required_clone_files = [
             os.path.join(app_root, "pi_assistant.py"),
-            os.path.join(app_root, "zero_pi_assistant.py"),
+            os.path.join(app_root, "pi_assistant_launcher.py"),
             os.path.join(app_root, "zero_owner_registration.json"),
         ]
         missing_files = [path for path in required_clone_files if not os.path.exists(path)]
