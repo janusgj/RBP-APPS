@@ -1735,7 +1735,7 @@ class LegalSlice:
 
         shell = tk.Frame(self.root, bg=_BG)
         shell.pack(expand=True, fill="both")
-        self.build_standard_action_header(shell, title_text="PI LEGAL ASSISTANT",
+        self.build_standard_action_header(shell, title_text="PI PARALEGAL ASSISTANT",
                                           show_return=False, show_logout=True)
 
         # Bottom action bar

@@ -34,10 +34,10 @@ VARIANTS = {
         "code":         "AST",
     },
     "legal": {
-        "label":        "PI LEGAL ASSISTANT",
+        "label":        "PI PARALEGAL ASSISTANT",
         "app_entry":    "pi_paralegal_assistant.py",
         "app_db":       "pi_paralegal_assistant.db",
-        "display_name": "PI Legal Assistant",
+        "display_name": "PI Paralegal Assistant",
         "edition":      "Legal",
         "code":         "LEG",
     },

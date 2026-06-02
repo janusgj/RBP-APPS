@@ -5,7 +5,7 @@ import tkinter as tk
 from tkinter import messagebox
 
 import pi_assistant
-pi_assistant.COMPANY_NAME = "Pi LEGAL ASSISTANT"
+pi_assistant.COMPANY_NAME = "Pi PARALEGAL ASSISTANT"
 from pi_assistant import JAIE_Master_System, SingleInstanceLock
 
 
