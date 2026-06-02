@@ -7927,6 +7927,47 @@ class JAIE_Master_System:
                 pass
             messagebox.showerror("Email Launch Error", f"Unable to open email client: {e}")
 
+    def _send_email_to_address(self, email_address):
+        addr = str(email_address or "").strip()
+        if not addr:
+            return
+        self.prepare_external_app_handoff()
+        mailto_url = f"mailto:{addr}"
+
+        def launch_and_verify(cmd):
+            try:
+                proc = subprocess.Popen(cmd, start_new_session=True)
+                time.sleep(0.6)
+                code = proc.poll()
+                return code is None or int(code) == 0
+            except Exception as e:
+                self.log_error(f"_send_email_to_address launcher: {e}")
+                return False
+
+        try:
+            xdg_email = shutil.which("xdg-email")
+            if xdg_email and launch_and_verify([xdg_email, addr]):
+                return
+            xdg_open = shutil.which("xdg-open")
+            if xdg_open and launch_and_verify([xdg_open, mailto_url]):
+                return
+            gio = shutil.which("gio")
+            if gio and launch_and_verify([gio, "open", mailto_url]):
+                return
+            claws = shutil.which("claws-mail")
+            if claws and launch_and_verify([claws, "--compose", addr]):
+                return
+            thunderbird = shutil.which("thunderbird")
+            if thunderbird and launch_and_verify([thunderbird, "-compose", f"to={addr}"]):
+                return
+            messagebox.showwarning(
+                "Email Launcher Missing",
+                "No email launcher found (xdg-email/claws-mail/thunderbird).\n"
+                "Install an email client from TASKS.",
+            )
+        except Exception as e:
+            self.log_error(f"_send_email_to_address: {e}")
+
     def prepare_external_app_handoff(self):
         """Release modal input grabs and topmost so desktop apps can receive input."""
         try:
@@ -14978,6 +15019,9 @@ class JAIE_Master_System:
                         entry.pack(anchor='w', padx=4, pady=(0, 2))
                     else:
                         entry.pack(fill='x', padx=4, pady=(0, 2))
+                    if str(self.current_table).strip().lower() == "peo" and str(field).strip().lower() == "email":
+                        entry.configure(cursor="hand2")
+                        entry.bind("<Double-Button-1>", lambda e, v=var: self._send_email_to_address(v.get()))
                     self.record_vars[field] = var
                     self.form_fields.append(entry)
             
