@@ -1735,7 +1735,7 @@ class LegalSlice:
 
         shell = tk.Frame(self.root, bg=_BG)
         shell.pack(expand=True, fill="both")
-        self.build_standard_action_header(shell, title_text="COMMAND CENTER",
+        self.build_standard_action_header(shell, title_text="PI LEGAL ASSISTANT",
                                           show_return=False, show_logout=True)
 
         # Bottom action bar
@@ -1756,6 +1756,17 @@ class LegalSlice:
 
         body = tk.Frame(shell, bg=_BG)
         body.pack(fill="both", expand=True, padx=16, pady=(0, 6))
+
+        # ---- New Case button strip ----
+        new_case_bar = tk.Frame(body, bg=_BG)
+        new_case_bar.pack(fill="x", pady=(0, 8))
+        tk.Button(
+            new_case_bar, text="+ NEW CASE",
+            command=self._legal_cc_new_case,
+            bg="#1e8449", fg="white", relief="flat",
+            font=("Helvetica", 11, "bold"), padx=18, pady=6,
+            cursor="hand2", activebackground="#27ae60", activeforeground="white",
+        ).pack(side="left")
 
         # ---- Zone 1: Today's Agenda ----
         z1 = tk.LabelFrame(body, text="Zone 1 | Today's Agenda",
@@ -1835,6 +1846,9 @@ class LegalSlice:
         self._legal_cc_tree_map = {}
         self._legal_cc_refresh()
 
+    def _legal_cc_new_case(self):
+        self.show_legal_matters_screen()
+
     def _legal_cc_refresh(self):
         self._legal_cc_load_agenda()
         self._legal_cc_load_cases()
@@ -1879,6 +1893,23 @@ class LegalSlice:
             tree.insert("", "end", values=(
                 row[0] or "—", row[1] or "Appointment",
                 row[2] or "—", row[3] or "", row[4] or "",
+            ))
+
+        # Matters with court_date = today
+        court_rows = self._leg_qrows(
+            "SELECT m.matter_number, t.type_name, COALESCE(p.name,'—'), m.notes "
+            "FROM leg_matters m "
+            "LEFT JOIN q_case_types t ON t.type_id = m.type_id "
+            "LEFT JOIN peo p ON p.peo_id = m.peo_id "
+            "WHERE m.owner_user_id=? AND m.court_date=? "
+            "ORDER BY m.matter_number",
+            (owner, today),
+        )
+        for row in court_rows:
+            tree.insert("", "end", values=(
+                "—", "Court Date",
+                row[0] or "—", f"{row[1] or ''} | {row[2] or ''} — {row[3] or ''}".strip(" |—"),
+                "",
             ))
 
         if not tree.get_children():
