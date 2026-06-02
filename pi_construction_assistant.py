@@ -51,7 +51,7 @@ def _build_app_class():
     _db_dir = os.path.dirname(os.path.abspath(__file__))
 
     def _construction_get_sqlite_db_path(self):
-        return os.path.join(_db_dir, "construction_assistant.db")
+        return os.path.join(_db_dir, "pi_construction_assistant.db")
 
     bases.append(JAIE_Master_System)
     return type("AssembledApp", tuple(bases), {

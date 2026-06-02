@@ -54,7 +54,7 @@ VARIANTS = {
     "construction": {
         "label":        "PI CONSTRUCTION ASSISTANT",
         "app_entry":    "pi_construction_assistant.py",
-        "app_db":       "construction_assistant.db",
+        "app_db":       "pi_construction_assistant.db",
         "display_name": "PI Construction Assistant",
         "edition":      "Construction",
         "code":         "CON",
