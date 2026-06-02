@@ -168,7 +168,7 @@ def _build_app_class():
     _db_dir = os.path.dirname(os.path.abspath(__file__))
 
     def _legal_get_sqlite_db_path(self):
-        return os.path.join(_db_dir, "legal_assistant.db")
+        return os.path.join(_db_dir, "pi_paralegal_assistant.db")
 
     bases.append(JAIE_Master_System)
     return type("AssembledApp", (LegalAppMixin, *bases), {
