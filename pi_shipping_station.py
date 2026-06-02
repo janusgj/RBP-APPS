@@ -23,7 +23,7 @@ from tkinter import messagebox, ttk
 
 # ── Variant map ───────────────────────────────────────────────────────────────
 # Update app_entry / app_db when the construction file is renamed:
-#   pi_construction.py    → pi_construction_assistant.py
+#   pi_construction_assistant.py    → pi_construction_assistant.py
 VARIANTS = {
     "assistant": {
         "label":        "PI ASSISTANT",
@@ -43,7 +43,7 @@ VARIANTS = {
     },
     "construction": {
         "label":        "PI CONSTRUCTION ASSISTANT",
-        "app_entry":    "pi_construction.py",
+        "app_entry":    "pi_construction_assistant.py",
         "app_db":       "construction_assistant.db",
         "display_name": "PI Construction Assistant",
         "edition":      "Construction",
