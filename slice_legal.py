@@ -1723,3 +1723,206 @@ class LegalSlice:
             self.log_error(f"on_scheduler_appointment_saved: {e}")
             try: conn.close()
             except Exception: pass
+
+    # ============================================================ COMMAND CENTER
+
+    def show_appointment_scheduler(self):
+        """Legal-specific command center: Today's Agenda + Cases."""
+        if not self.prepare_screen():
+            return
+        self.current_screen_id = "LEGAL_COMMAND_CENTER"
+        self._leg_ensure_schema()
+
+        shell = tk.Frame(self.root, bg=_BG)
+        shell.pack(expand=True, fill="both")
+        self.build_standard_action_header(shell, title_text="COMMAND CENTER",
+                                          show_return=False, show_logout=True)
+
+        # Bottom action bar
+        bottom = tk.Frame(shell, bg=_BG)
+        bottom.pack(side="bottom", fill="x", padx=16, pady=(0, 10))
+        tk.Button(bottom, text="MATTERS", command=self.show_legal_matters_screen,
+                  bg="#1a5276", fg="white", relief="flat",
+                  font=("Helvetica", 10, "bold"), padx=12, pady=5).pack(side="left", padx=(0, 6))
+        tk.Button(bottom, text="RECORD MAINTENANCE", command=self.show_record_maintenance,
+                  bg="#1f5f8b", fg="white", relief="flat",
+                  font=("Helvetica", 10, "bold"), padx=12, pady=5).pack(side="left", padx=(0, 6))
+        tk.Button(bottom, text="REFRESH", command=self._legal_cc_refresh,
+                  bg="#0ea5e9", fg="white", relief="flat",
+                  font=("Helvetica", 10, "bold"), padx=12, pady=5).pack(side="left", padx=(0, 6))
+        tk.Button(bottom, text="LOGOUT", command=self.logout,
+                  bg="#c0392b", fg="white", relief="flat",
+                  font=("Helvetica", 10, "bold"), padx=12, pady=5).pack(side="right")
+
+        body = tk.Frame(shell, bg=_BG)
+        body.pack(fill="both", expand=True, padx=16, pady=(0, 6))
+
+        # ---- Zone 1: Today's Agenda ----
+        z1 = tk.LabelFrame(body, text="Zone 1 | Today's Agenda",
+                           bg=_BG, fg=_LINE, font=("Helvetica", 11, "bold"))
+        z1.pack(fill="x", pady=(0, 8))
+
+        agenda_style = ttk.Style()
+        agenda_style.configure("LegalAgenda.Treeview", font=("Helvetica", 10), rowheight=22,
+                               background="#0e1726", foreground="#e0eaff", fieldbackground="#0e1726")
+        agenda_style.configure("LegalAgenda.Treeview.Heading",
+                               font=("Helvetica", 10, "bold"), foreground=_LINE)
+
+        agenda_wrap = tk.Frame(z1, bg=_BG)
+        agenda_wrap.pack(fill="both", expand=True, padx=8, pady=6)
+        self._legal_cc_agenda_tree = ttk.Treeview(
+            agenda_wrap,
+            columns=("time", "type", "matter", "title", "location"),
+            show="headings", selectmode="browse",
+            style="LegalAgenda.Treeview", height=5,
+        )
+        for col, head, width in (
+            ("time",     "Time",     70),
+            ("type",     "Type",    100),
+            ("matter",   "Matter",  100),
+            ("title",    "Title",   220),
+            ("location", "Location",180),
+        ):
+            self._legal_cc_agenda_tree.heading(col, text=head)
+            self._legal_cc_agenda_tree.column(col, width=width, minwidth=40,
+                                               stretch=(col == "title"))
+        self._legal_cc_agenda_tree.pack(side="left", fill="both", expand=True)
+        ttk.Scrollbar(agenda_wrap, orient="vertical",
+                      command=self._legal_cc_agenda_tree.yview).pack(side="right", fill="y")
+        self._legal_cc_agenda_tree.bind("<Double-Button-1>", self._legal_cc_agenda_open)
+
+        # ---- Zone 2: Cases ----
+        z2 = tk.LabelFrame(body, text="Zone 2 | Cases",
+                           bg=_BG, fg=_LINE, font=("Helvetica", 11, "bold"))
+        z2.pack(fill="both", expand=True)
+
+        cases_style = ttk.Style()
+        cases_style.configure("LegalCases.Treeview", font=("Helvetica", 10), rowheight=22,
+                              background="#0e1726", foreground="#e0eaff", fieldbackground="#0e1726")
+        cases_style.configure("LegalCases.Treeview.Heading",
+                              font=("Helvetica", 10, "bold"), foreground=_LINE)
+
+        cases_wrap = tk.Frame(z2, bg=_BG)
+        cases_wrap.pack(fill="both", expand=True, padx=8, pady=6)
+        self._legal_cc_cases_tree = ttk.Treeview(
+            cases_wrap,
+            columns=("matter", "type", "client", "attorney", "paralegal", "status", "court_date"),
+            show="headings", selectmode="browse",
+            style="LegalCases.Treeview",
+        )
+        for col, head, width in (
+            ("matter",     "Matter #",   90),
+            ("type",       "Case Type", 100),
+            ("client",     "Client",    160),
+            ("attorney",   "Attorney",  140),
+            ("paralegal",  "Paralegal", 140),
+            ("status",     "Status",     80),
+            ("court_date", "Court Date", 90),
+        ):
+            self._legal_cc_cases_tree.heading(col, text=head)
+            self._legal_cc_cases_tree.column(col, width=width, minwidth=40,
+                                              stretch=(col == "client"))
+        self._legal_cc_cases_tree.pack(side="left", fill="both", expand=True)
+        vsb2 = ttk.Scrollbar(cases_wrap, orient="vertical",
+                              command=self._legal_cc_cases_tree.yview)
+        vsb2.pack(side="right", fill="y")
+        hsb2 = ttk.Scrollbar(z2, orient="horizontal",
+                              command=self._legal_cc_cases_tree.xview)
+        hsb2.pack(fill="x", padx=8, pady=(0, 4))
+        self._legal_cc_cases_tree.configure(yscrollcommand=vsb2.set, xscrollcommand=hsb2.set)
+        self._legal_cc_cases_tree.bind("<Double-Button-1>", self._legal_cc_case_open)
+
+        self._legal_cc_tree_map = {}
+        self._legal_cc_refresh()
+
+    def _legal_cc_refresh(self):
+        self._legal_cc_load_agenda()
+        self._legal_cc_load_cases()
+
+    def _legal_cc_load_agenda(self):
+        if not hasattr(self, "_legal_cc_agenda_tree"):
+            return
+        tree = self._legal_cc_agenda_tree
+        tree.delete(*tree.get_children())
+        today = datetime.now().strftime("%Y-%m-%d")
+        owner = self.get_active_owner_user()
+
+        # Case events for today (from leg_events)
+        event_rows = self._leg_qrows(
+            "SELECT e.event_time, et.type_name, m.matter_number, e.notes, e.location "
+            "FROM leg_events e "
+            "JOIN leg_matters m ON m.matter_id = e.matter_id "
+            "LEFT JOIN q_event_types et ON et.event_type_id = e.event_type_id "
+            "WHERE m.owner_user_id=? AND e.event_date=? "
+            "ORDER BY e.event_time",
+            (owner, today),
+        )
+        for row in event_rows:
+            tree.insert("", "end", values=(
+                row[0] or "—", row[1] or "Event",
+                row[2] or "—", row[3] or "", row[4] or "",
+            ))
+
+        # Scheduled planning items linked to matters via leg_matter_appointments
+        plan_rows = self._leg_qrows(
+            "SELECT strftime('%H:%M', p.due_at), p.item_type, m.matter_number, "
+            "p.title, COALESCE(p.notes,'') "
+            "FROM planning_items p "
+            "JOIN leg_matter_appointments la ON la.planning_item_id = p.id "
+            "JOIN leg_matters m ON m.matter_id = la.matter_id "
+            "WHERE m.owner_user_id=? AND date(p.due_at)=? "
+            "AND p.status NOT IN ('Done','Completed','Cancelled','Closed') "
+            "ORDER BY p.due_at",
+            (owner, today),
+        )
+        for row in plan_rows:
+            tree.insert("", "end", values=(
+                row[0] or "—", row[1] or "Appointment",
+                row[2] or "—", row[3] or "", row[4] or "",
+            ))
+
+        if not tree.get_children():
+            tree.insert("", "end", values=("", "", "", "No appointments scheduled for today.", ""))
+
+    def _legal_cc_load_cases(self):
+        if not hasattr(self, "_legal_cc_cases_tree"):
+            return
+        tree = self._legal_cc_cases_tree
+        tree.delete(*tree.get_children())
+        self._legal_cc_tree_map = {}
+        owner = self.get_active_owner_user()
+        rows = self._leg_qrows(
+            "SELECT m.matter_id, m.matter_number, t.type_name, "
+            "COALESCE(cl.name,'—'), COALESCE(atty.name,'—'), COALESCE(para.name,'—'), "
+            "COALESCE(s.status_name,'—'), COALESCE(m.court_date,'') "
+            "FROM leg_matters m "
+            "LEFT JOIN q_case_types  t    ON t.type_id     = m.type_id "
+            "LEFT JOIN q_case_status s    ON s.status_id   = m.status_id "
+            "LEFT JOIN peo           cl   ON cl.peo_id     = m.peo_id "
+            "LEFT JOIN peo           atty ON atty.peo_id   = m.attorney_peo_id "
+            "LEFT JOIN peo           para ON para.peo_id   = m.paralegal_peo_id "
+            "WHERE m.owner_user_id=? "
+            "ORDER BY m.matter_number COLLATE NOCASE",
+            (owner,),
+        )
+        for row in rows:
+            matter_id, matter_num, case_type, client, attorney, paralegal, status, court_date = row
+            iid = tree.insert("", "end", values=(
+                matter_num, case_type, client, attorney, paralegal, status, court_date,
+            ))
+            self._legal_cc_tree_map[iid] = matter_id
+
+        if not tree.get_children():
+            tree.insert("", "end", values=("", "", "No cases on file.", "", "", "", ""))
+
+    def _legal_cc_agenda_open(self, _event=None):
+        """Double-click on agenda row — no-op placeholder (events are read-only here)."""
+        pass
+
+    def _legal_cc_case_open(self, _event=None):
+        sel = self._legal_cc_cases_tree.selection()
+        if not sel:
+            return
+        matter_id = self._legal_cc_tree_map.get(sel[0])
+        if matter_id:
+            self.show_matter_detail_screen(matter_id)
