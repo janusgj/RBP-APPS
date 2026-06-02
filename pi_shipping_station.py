@@ -22,16 +22,25 @@ import tkinter as tk
 from tkinter import messagebox, ttk
 
 # ── Variant map ───────────────────────────────────────────────────────────────
-# Update app_entry / app_db when the construction file is renamed:
-#   pi_construction_assistant.py    → pi_construction_assistant.py
+# profile: must match a profile name supported by create_shippable_pa_sd.sh
 VARIANTS = {
-    "assistant": {
-        "label":        "PI ASSISTANT",
+    "assistant_32": {
+        "label":        "PI ASSISTANT 32-bit  (Pi Zero — Bookworm Lite)",
         "app_entry":    "pi_assistant.py",
         "app_db":       "pi_assistant.db",
         "display_name": "PI Assistant",
         "edition":      "General",
-        "code":         "AST",
+        "code":         "A32",
+        "profile":      "zero2",
+    },
+    "assistant_64": {
+        "label":        "PI ASSISTANT 64-bit  (Trixie)",
+        "app_entry":    "pi_assistant.py",
+        "app_db":       "pi_assistant.db",
+        "display_name": "PI Assistant",
+        "edition":      "General",
+        "code":         "A64",
+        "profile":      "pi64",
     },
     "legal": {
         "label":        "PI PARALEGAL ASSISTANT",
@@ -40,6 +49,7 @@ VARIANTS = {
         "display_name": "PI Paralegal Assistant",
         "edition":      "Legal",
         "code":         "LEG",
+        "profile":      "zero2",
     },
     "construction": {
         "label":        "PI CONSTRUCTION ASSISTANT",
@@ -48,6 +58,7 @@ VARIANTS = {
         "display_name": "PI Construction Assistant",
         "edition":      "Construction",
         "code":         "CON",
+        "profile":      "zero2",
     },
 }
 
@@ -615,7 +626,7 @@ class ShippingStation:
             f" ZERO_APP_DISPLAY_NAME={shlex.quote(vinfo['display_name'])}"
             f" AISS_SERIAL_NUMBER={shlex.quote(serial)}"
             f" ./create_shippable_pa_sd.sh"
-            f" --profile zero2"
+            f" --profile {shlex.quote(vinfo['profile'])}"
             f" --edition {shlex.quote(vinfo['edition'])}"
         )
         if migrate_host:

@@ -467,7 +467,7 @@ Options:
   --stage-only         Fast production mode (default): stage app onto a pre-imaged SD.
   --no-stage-only      Create a fresh image first, then stage the app payload.
   --disk <device>      Optional target disk (example: /dev/sdb). If omitted, auto-detect.
-  --profile <name>     Build profile for staged runtime. Supported: standard, zero2, zero2-minimal-x.
+  --profile <name>     Build profile for staged runtime. Supported: standard, zero2, zero2-minimal-x, pi64.
   --edition <name>     Vertical market edition label for shipping records (example: Dental, Legal, Manufacturing).
   --expected-gb <n>    Expected SD card marketing size in GB (optional).
   --migrate-from <src> Optional migration source. Use host/IP for remote copy,
@@ -493,10 +493,10 @@ EOF
   done
 
   case "$BUILD_PROFILE" in
-    standard|zero2|zero2-minimal-x)
+    standard|zero2|zero2-minimal-x|pi64)
       ;;
     *)
-      error "Unsupported --profile: $BUILD_PROFILE (supported: standard, zero2, zero2-minimal-x)"
+      error "Unsupported --profile: $BUILD_PROFILE (supported: standard, zero2, zero2-minimal-x, pi64)"
       exit 1
       ;;
   esac
@@ -639,7 +639,23 @@ configure_active_app_profile() {
       ACTIVE_APP_SETTINGS_FILE="zero_pi_settings.json"
       ACTIVE_LAUNCHER_NAME="zero-pi-launcher.sh"
       ACTIVE_AUTOSTART_NAME="zero-pi-assistant.desktop"
-      ACTIVE_APP_DISPLAY_NAME="Zero Pi Assistant"
+      ACTIVE_APP_DISPLAY_NAME="PI Assistant"
+      ACTIVE_REQUIREMENTS_BOOT_FILE="personal_assistant_requirements.txt"
+      ACTIVE_OWNER_REG_FILE_PRIMARY="zero_owner_registration.json"
+      ACTIVE_OWNER_REG_FILE_SECONDARY="owner_registration.json"
+      ACTIVE_FIRSTBOOT_SCRIPT_NAME="personal_assistant_firstboot.sh"
+      ACTIVE_FIRSTBOOT_SERVICE_NAME="personal-assistant-firstboot.service"
+      ACTIVE_FIRSTBOOT_STATUS_FILE="personal_assistant_firstboot_status.txt"
+      ;;
+    pi64)
+      ACTIVE_APP_SRC_ROOT="$ZERO_APP_SRC_ROOT"
+      ACTIVE_APP_HOME_REL="AISS/PI_Zero_Assistant"
+      ACTIVE_APP_ENTRY="pi_assistant.py"
+      ACTIVE_APP_DB_NAME="pi_assistant.db"
+      ACTIVE_APP_SETTINGS_FILE="zero_pi_settings.json"
+      ACTIVE_LAUNCHER_NAME="zero-pi-launcher.sh"
+      ACTIVE_AUTOSTART_NAME="zero-pi-assistant.desktop"
+      ACTIVE_APP_DISPLAY_NAME="PI Assistant 64-bit"
       ACTIVE_REQUIREMENTS_BOOT_FILE="personal_assistant_requirements.txt"
       ACTIVE_OWNER_REG_FILE_PRIMARY="zero_owner_registration.json"
       ACTIVE_OWNER_REG_FILE_SECONDARY="owner_registration.json"
@@ -1183,7 +1199,7 @@ apt-get install -y \
   git \
   xdg-utils
 
-if [[ "$BUILD_PROFILE" == "zero2" || "$BUILD_PROFILE" == "zero2-minimal-x" ]]; then
+if [[ "$BUILD_PROFILE" == "zero2" || "$BUILD_PROFILE" == "zero2-minimal-x" || "$BUILD_PROFILE" == "pi64" ]]; then
   mark_status "ZERO2_FEATHERPAD_INSTALL"
   editor_choice=""
   if ! command -v featherpad >/dev/null 2>&1; then
@@ -1258,7 +1274,7 @@ python3 -m py_compile "$APP_DIR/__APP_ENTRY__"
 echo "App dependency/syntax sanity check passed."
 mark_status "PY_COMPILE_OK"
 
-if [[ "$BUILD_PROFILE" == "zero2" || "$BUILD_PROFILE" == "zero2-minimal-x" ]]; then
+if [[ "$BUILD_PROFILE" == "zero2" || "$BUILD_PROFILE" == "zero2-minimal-x" || "$BUILD_PROFILE" == "pi64" ]]; then
   preferred_browser="epiphany"
   if command -v epiphany-browser >/dev/null 2>&1; then
     mark_status "ZERO2_EPIPHANY_OK"
@@ -1385,7 +1401,7 @@ stage_app_payload() {
   local browser_pref="auto"
   local auto_email_on_login="false"
 
-  if [[ "$BUILD_PROFILE" == "zero2" || "$BUILD_PROFILE" == "zero2-minimal-x" ]]; then
+  if [[ "$BUILD_PROFILE" == "zero2" || "$BUILD_PROFILE" == "zero2-minimal-x" || "$BUILD_PROFILE" == "pi64" ]]; then
     browser_pref="epiphany"
   fi
 
