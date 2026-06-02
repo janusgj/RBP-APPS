@@ -473,6 +473,58 @@ class AISSDevelopment:
                              cwd=_DIR, env=env,
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
+        def edit_slice():
+            sid = selected_id[0]
+            if sid is None:
+                messagebox.showwarning("None Selected", "Select a slice first.")
+                return
+            conn = self._db()
+            c = conn.cursor()
+            c.execute("SELECT slice_name,slice_file FROM dev_slices WHERE slice_id=?", (sid,))
+            row = c.fetchone()
+            conn.close()
+            sf = row[1]
+            if not sf:
+                messagebox.showwarning("No File",
+                    f"'{row[0]}' has no slice file associated.\n"
+                    f"Use 'Create New Slice' to generate one first.")
+                return
+            filepath = os.path.join(_DIR, sf)
+            if not os.path.exists(filepath):
+                messagebox.showerror("File Missing",
+                    f"{sf} does not exist on disk.\n"
+                    f"Use 'Create New Slice' to generate it.")
+                return
+
+            env = os.environ.copy()
+            env["DISPLAY"] = env.get("DISPLAY", ":0")
+
+            # Open in Geany
+            try:
+                subprocess.Popen(["geany", filepath], env=env,
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            except FileNotFoundError:
+                messagebox.showwarning("Geany", "geany not found on this system.")
+
+            # Open Claude Code in a terminal, pointed at the file
+            claude_cmd = f"cd {shlex.quote(_DIR)} && claude {shlex.quote(sf)}"
+            bash = ["bash", "-lc", claude_cmd]
+            for attempt in [
+                ["x-terminal-emulator", "-e", *bash],
+                ["gnome-terminal", "--", *bash],
+                ["xfce4-terminal", "--command", f"bash -lc {shlex.quote(claude_cmd)}"],
+                ["lxterminal",     "--command", f"bash -lc {shlex.quote(claude_cmd)}"],
+                ["konsole",        "-e", *bash],
+                ["mate-terminal",  "--", *bash],
+                ["xterm",          "-e", *bash],
+            ]:
+                try:
+                    subprocess.Popen(attempt, env=env,
+                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    break
+                except FileNotFoundError:
+                    continue
+
         def delete_slice():
             sid = selected_id[0]
             if sid is None:
@@ -497,6 +549,7 @@ class AISSDevelopment:
         btn_row = tk.Frame(outer, bg=BG)
         btn_row.pack(pady=8)
         self._btn(btn_row, "Mark Ready to Ship", mark_ready,      BTN_GREEN, 18).pack(side="left", padx=3)
+        self._btn(btn_row, "Edit Slice",         edit_slice,       BTN_AMBER, 12).pack(side="left", padx=3)
         self._btn(btn_row, "Edit Notes",         edit_notes,       BTN_BLUE,  12).pack(side="left", padx=3)
         self._btn(btn_row, "Launch Product",     launch_product,   BTN_BLUE,  14).pack(side="left", padx=3)
         self._btn(btn_row, "Delete",             delete_slice,     BTN_RED,    8).pack(side="left", padx=3)
