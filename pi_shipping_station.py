@@ -158,7 +158,7 @@ class ShippingStation:
         if c.fetchone()[0] == 0:
             c.execute(
                 "INSERT INTO staff (name, user_id, pin, role) VALUES (?,?,?,?)",
-                ("Gerald Jansen", "GJJ2026", "012640", "developer"),
+                ("Gerald Jansen", "janusgj", "012640", "developer"),
             )
             conn.commit()
         conn.close()
