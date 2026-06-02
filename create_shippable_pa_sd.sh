@@ -635,7 +635,7 @@ configure_active_app_profile() {
       ACTIVE_APP_SRC_ROOT="$ZERO_APP_SRC_ROOT"
       ACTIVE_APP_HOME_REL="AISS/PI_Zero_Assistant"
       ACTIVE_APP_ENTRY="pi_assistant.py"
-      ACTIVE_APP_DB_NAME="zero_pi_assistant.db"
+      ACTIVE_APP_DB_NAME="pi_assistant.db"
       ACTIVE_APP_SETTINGS_FILE="zero_pi_settings.json"
       ACTIVE_LAUNCHER_NAME="zero-pi-launcher.sh"
       ACTIVE_AUTOSTART_NAME="zero-pi-assistant.desktop"

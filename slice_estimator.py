@@ -21,7 +21,7 @@ class EstimatorSlice:
     """
     Vertical-market slice: job estimating for trades (roofing, painting, etc.).
 
-    Tables created in zero_pi_assistant.db:
+    Tables created in pi_assistant.db:
       q_trades    — lookup: trade_id, trade_name, unit_label, base_rate
       est_estimates — records: est_id, owner_user_id, trade_id, address,
                                 units, severity, total_est, created_at

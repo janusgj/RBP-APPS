@@ -11,7 +11,7 @@ SD_MOUNT=""
 FORCE=0
 
 DB_CANDIDATE_NAMES=(
-  "zero_pi_assistant.db"
+  "pi_assistant.db"
   "pi_zero_assistant.db"
   "alamode_personal_assistant.db"
 )
@@ -103,10 +103,10 @@ confirm_or_exit() {
 
 resolve_default_target_db() {
   local candidates=(
-    "${SCRIPT_DIR}/zero_pi_assistant.db"
+    "${SCRIPT_DIR}/pi_assistant.db"
     "${SCRIPT_DIR}/pi_zero_assistant.db"
     "${SCRIPT_DIR}/alamode_personal_assistant.db"
-    "/home/${USER}/AISS/Alamode/PI_Zero_Assistant/zero_pi_assistant.db"
+    "/home/${USER}/AISS/Alamode/PI_Zero_Assistant/pi_assistant.db"
     "/home/${USER}/AISS/Alamode/PI_Zero_Assistant/pi_zero_assistant.db"
     "/home/${USER}/AISS/Alamode/PI_Zero_Assistant/alamode_personal_assistant.db"
   )
@@ -119,7 +119,7 @@ resolve_default_target_db() {
     fi
   done
 
-  printf "%s\n" "${SCRIPT_DIR}/zero_pi_assistant.db"
+  printf "%s\n" "${SCRIPT_DIR}/pi_assistant.db"
 }
 
 collect_mount_roots() {

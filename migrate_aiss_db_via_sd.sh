@@ -11,10 +11,10 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 resolve_default_db() {
   local candidates=(
-    "${SCRIPT_DIR}/zero_pi_assistant.db"
+    "${SCRIPT_DIR}/pi_assistant.db"
     "${SCRIPT_DIR}/pi_zero_assistant.db"
     "${SCRIPT_DIR}/alamode_personal_assistant.db"
-    "/home/${USER}/AISS/Alamode/PI_Zero_Assistant/zero_pi_assistant.db"
+    "/home/${USER}/AISS/Alamode/PI_Zero_Assistant/pi_assistant.db"
     "/home/${USER}/AISS/Alamode/PI_Zero_Assistant/pi_zero_assistant.db"
   )
   local candidate
@@ -26,7 +26,7 @@ resolve_default_db() {
   done
 
   # Keep a deterministic fallback for first-time environments.
-  printf "%s\n" "/home/${USER}/AISS/Alamode/PI_Zero_Assistant/zero_pi_assistant.db"
+  printf "%s\n" "/home/${USER}/AISS/Alamode/PI_Zero_Assistant/pi_assistant.db"
 }
 
 DEFAULT_DB="$(resolve_default_db)"

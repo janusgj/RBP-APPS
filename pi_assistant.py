@@ -9534,7 +9534,7 @@ class JAIE_Master_System:
         self.show_door_screen()
 
     def get_sqlite_db_path(self):
-        return os.path.join(os.path.dirname(os.path.abspath(__file__)), "zero_pi_assistant.db")
+        return os.path.join(os.path.dirname(os.path.abspath(__file__)), "pi_assistant.db")
 
     def ensure_sqlite_record_maintenance_schema(self):
         """Ensure the SQLite DB and core maintenance tables exist."""
@@ -12139,7 +12139,7 @@ class JAIE_Master_System:
             if err:
                 self.table_listbox.insert(tk.END, "    SQLite database unavailable.")
                 self.record_maintenance_listbox_tables.append(None)
-                self.table_listbox.insert(tk.END, "    Verify zero_pi_assistant.db exists, then reopen 1.1.")
+                self.table_listbox.insert(tk.END, "    Verify pi_assistant.db exists, then reopen 1.1.")
                 self.record_maintenance_listbox_tables.append(None)
         else:
             for display_name, actual_table in ordered_rows:
@@ -12546,7 +12546,7 @@ class JAIE_Master_System:
             return False
 
     def export_db_to_usb_for_alamode(self):
-        """Copy zero_pi_assistant.db to a USB drive for import on an Alamode Pi system."""
+        """Copy pi_assistant.db to a USB drive for import on an Alamode Pi system."""
         if not self.ensure_logged_in():
             return
 

@@ -28,7 +28,7 @@ VARIANTS = {
     "assistant": {
         "label":        "PI ASSISTANT",
         "app_entry":    "pi_assistant.py",
-        "app_db":       "zero_pi_assistant.db",
+        "app_db":       "pi_assistant.db",
         "display_name": "PI Assistant",
         "edition":      "General",
         "code":         "AST",
